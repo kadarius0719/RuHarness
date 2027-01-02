@@ -6255,25 +6255,28 @@ impl App {
     }
 
     /// Where Space ends from row `sel`, by the steps [`App::space`] takes and
-    /// moving nothing: a row it stops on, or what it does on the last one.
-    pub(crate) fn space_end(&self, mut sel: Selection) -> SpaceStep {
+    /// moving nothing: a row it stops on, or what it does on the last one; and
+    /// that row's Next step.
+    pub(crate) fn space_end(&self, mut sel: Selection) -> (SpaceStep, crate::next::Advice) {
         let mut next = self.pane_next(&sel);
-        for _ in 0..SPACE_HOPS {
+        let mut hops = 0;
+        loop {
             let Some(a) = next else {
-                return SpaceStep::Done;
+                return (SpaceStep::Done, crate::next::Advice::default());
             };
             let to = match self.space_step_on(&a, &sel) {
                 SpaceStep::Go(to) => to,
-                end => return end,
+                end => return (end, a),
             };
             let there = tree::exists(&self.snapshot, &self.files, &self.features, &to);
-            if !there || (to == Selection::Inputs && a.action.is_none()) {
-                return SpaceStep::Go(to);
+            let shown = to == Selection::Inputs && a.action.is_none();
+            if hops == SPACE_HOPS || !there || shown {
+                return (SpaceStep::Go(to), a);
             }
+            hops += 1;
             next = self.space_next_on(&to);
             sel = to;
         }
-        next.map_or(SpaceStep::Done, |a| self.space_step_on(&a, &sel))
     }
 
     /// The Next step of a row that Space went to.

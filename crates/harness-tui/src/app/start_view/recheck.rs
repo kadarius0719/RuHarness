@@ -304,21 +304,17 @@ impl App {
     }
 
     /// Space on A: the step-by-step view's own re-check of them all, as
-    /// its item and its dialog do it — the item's guards, the dialog
-    /// opened by the item and closed with Run, as `y` closes it (the
-    /// screen has said what happens). A refusal is the note.
+    /// its item and its dialog do it: the dialog opened by the item and closed
+    /// with Run, as `y` closes it (the screen has said what happens). The
+    /// item's guards were asked before ([`App::start_space`]); what refuses it
+    /// even so is the note.
     pub(super) fn start_recheck_run(&mut self, due: &[String]) -> Command {
         let before = self.notice.clone();
-        let mut it = menu::item(
+        let it = menu::item(
             recheck_run::recheck_here_words(due.len()),
             Action::RecheckHere,
             None,
         );
-        it.greyed = self.busy().or_else(|| self.question_open_refusal());
-        if let Some(why) = it.greyed {
-            self.start.note = Some(why);
-            return Command::None;
-        }
         let mut command = self.choose(&it);
         if matches!(&self.mode, Mode::Dialog(c) if matches!(c.purpose, Purpose::RecheckHere(_))) {
             if let Mode::Dialog(confirm) = std::mem::replace(&mut self.mode, Mode::Normal) {

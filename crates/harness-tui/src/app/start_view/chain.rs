@@ -116,7 +116,6 @@ impl App {
     /// program `take` the person chose to accept.
     pub fn start_chain_begin(&mut self, check: bool, take: Option<String>) {
         self.start.note = None;
-        self.start.moment.by_hand();
         self.start.chain = Some(Chain {
             since: Instant::now(),
             check,
@@ -137,19 +136,21 @@ impl App {
         let in_hand = self.running;
         match self.start.chain.as_mut() {
             Some(c) if in_hand => c.stop = true,
-            _ => self.start_chain_stopped(),
+            _ => self.start_chain_stopped(false),
         }
     }
 
     /// The chain ended on Esc: the screen says so, and that Space goes on
     /// only when it does (while the project cannot be read it reads again).
-    fn start_chain_stopped(&mut self) {
+    /// `came`: later than the key, when the step in hand was over.
+    fn start_chain_stopped(&mut self, came: bool) {
         self.start.chain = None;
         let words = match self.unread() {
             None => ESC_STOPPED,
             Some(_) => ESC_STOPPED_UNREAD,
         };
         self.start.note = Some(words.into());
+        self.start.came = came;
     }
 
     /// The first read that failed: no note of the start screen goes on
@@ -229,7 +230,7 @@ impl App {
             return Command::None;
         }
         if c.stop {
-            self.start_chain_stopped();
+            self.start_chain_stopped(true);
             return Command::None;
         }
         // A dialog or a menu open holds it; the set-up chain works alone.

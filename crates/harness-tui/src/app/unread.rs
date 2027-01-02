@@ -450,6 +450,7 @@ impl App {
         // The start screen has no notice row, and its action says the way.
         if self.start.up {
             self.start.note = Some("Nothing was started: the project cannot be read.".into());
+            self.start.came = false;
         }
         true
     }
@@ -465,6 +466,7 @@ impl App {
         if self.start.up {
             self.start.chain = None;
             self.start.note = Some("The set-up stopped: the project could not be read.".into());
+            self.start.came = true;
         }
     }
 
@@ -482,6 +484,7 @@ impl App {
                 "The set-up stopped: {id} cannot be opened: {line}{end} Put that right, then \
                  Space goes on from here."
             ));
+            self.start.came = true;
         }
     }
 
@@ -494,6 +497,7 @@ impl App {
         }
         if asked && self.start.up && !self.start_recheck_unseen() {
             self.start.note = Some(format!("{STILL}{line}"));
+            self.start.came = false;
         } else if say && (self.start.note.as_deref()).is_some_and(|n| n.starts_with(STILL)) {
             // For another reason now: the screen says the one that is so.
             self.start.note = None;

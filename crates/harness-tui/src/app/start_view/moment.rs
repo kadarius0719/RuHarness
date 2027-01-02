@@ -16,7 +16,7 @@
 //! nothing to start by habit: nothing waits, and Space gets the refusal's
 //! words. When that gives way to an act by itself, the second begins then.
 
-use super::Screen;
+use super::{Screen, NOTHING_HERE};
 use crate::app::{Act, App, SpaceStep};
 use crate::menu::{Action, Hold, Item};
 use crate::next::Advice;
@@ -105,6 +105,12 @@ impl Refusal {
     }
 }
 
+/// A [`Refusal`], and the words Space gets for it.
+pub(super) struct Refused {
+    pub by: Refusal,
+    pub words: String,
+}
+
 /// The wait's state, kept with the start screen's.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Moment {
@@ -115,18 +121,21 @@ pub struct Moment {
     since: Option<Instant>,
     /// What a Space came too early for: said until the next key.
     early: Option<Offer>,
+    /// The key or click in hand took that answer away: what stood under it was
+    /// not to be seen until now.
+    hid: bool,
     /// The key in hand waited for an answer: what it changes comes after it.
     /// Until a frame has shown it.
     answered: bool,
-    /// The person's key began the begin chain, or changed what Space does and
-    /// left it on: in the same pass of the loop it says whether it has a step.
+    /// The person's key changed what Space does and left the begin chain on,
+    /// which says in the same pass of the loop whether it has a step.
     hand: bool,
 }
 
 impl Moment {
-    /// The person's key begins the chain.
-    pub(super) fn by_hand(&mut self) {
-        self.hand = true;
+    /// Whether an early Space's answer stood over the note until this key.
+    pub(super) fn hid(&self) -> bool {
+        self.hid
     }
 }
 
@@ -136,35 +145,44 @@ impl App {
         self.start_act().ok()
     }
 
-    /// What Space would do now, or what refuses it, by the guards it meets on
-    /// its way ([`App::start_space`]).
-    fn start_act(&self) -> Result<Offer, Refusal> {
+    /// What refuses Space now, and its words: [`App::start_space`] asks this
+    /// before it does anything, so nothing is begun where it is refused.
+    pub(super) fn start_refused(&self) -> Option<Refused> {
+        self.start_act().err()
+    }
+
+    /// What Space would do now, or what refuses it.
+    fn start_act(&self) -> Result<Offer, Refused> {
         let screen = self.start_screen();
+        let at_work = || Refused {
+            by: Refusal::AtWork,
+            // By the state at each frame ([`App::start_asked`]).
+            words: String::new(),
+        };
         if screen.is_busy() {
-            return Err(Refusal::AtWork);
+            return Err(at_work());
         }
+        let no_step = |words: String| Refused {
+            by: Refusal::NoStep,
+            words,
+        };
         let plain = |act: Does, of: Vec<String>| Ok(Offer { act, of });
         if self.unread().is_some() {
             return plain(Does::Read, Vec::new());
         }
-        let guarded = |refused: Option<Refusal>, act: Does, of: Vec<String>| match refused {
+        let guarded = |refused: Option<Refused>, act: Does, of: Vec<String>| match refused {
             Some(why) => Err(why),
             None => plain(act, of),
         };
-        let step = |next: Option<Advice>, end: bool| -> Result<Offer, Refusal> {
-            let next = next.filter(Advice::has_step).ok_or(Refusal::NoStep)?;
-            guarded(
-                self.start_step_refused(&next, end),
-                Does::Next,
-                vec![next.text],
-            )
-        };
         match screen {
-            Screen::Running | Screen::Rechecking | Screen::Chain => Err(Refusal::AtWork),
+            Screen::Running | Screen::Rechecking | Screen::Chain => Err(at_work()),
             Screen::Recheck(due) => guarded(self.start_run_refused(), Does::Check, due),
             Screen::Before(_) if self.start_chat_fix() => plain(Does::Fix, Vec::new()),
-            Screen::Before(_) if self.chat_unavailable().is_some() => Err(Refusal::Chat),
             Screen::Before(plan) => {
+                if let Some(words) = self.start_chat_words() {
+                    let by = Refusal::Chat;
+                    return Err(Refused { by, words });
+                }
                 let act = match self.start_count().0 {
                     0 => Does::Start,
                     _ => Does::GoOnWithRun,
@@ -172,11 +190,18 @@ impl App {
                 let pieces = plan.taken.iter().map(|t| t.id.clone()).collect();
                 guarded(self.start_run_refused(), act, pieces)
             }
-            Screen::NeedsYou(plan) => plain(
-                Does::Open,
-                vec![self.start_opens(&plan).ok_or(Refusal::NoStep)?],
-            ),
-            Screen::End => step(self.next_step(), true),
+            Screen::NeedsYou(plan) => match self.start_opens(&plan) {
+                Some(id) => plain(Does::Open, vec![id]),
+                None => Err(no_step(NOTHING_HERE.into())),
+            },
+            Screen::End => match self.next_step().filter(Advice::has_step) {
+                Some(next) => guarded(
+                    self.start_step_refused(&next, true),
+                    Does::Next,
+                    vec![next.text],
+                ),
+                None => Err(no_step(self.start_end_words())),
+            },
             Screen::Stopped => plain(Does::Log, Vec::new()),
             Screen::Begin => guarded(
                 self.start_first_refused(Act::CheckUp, None),
@@ -196,69 +221,103 @@ impl App {
             }
             Screen::Which(ids) => {
                 let chosen = self.start.choice.min(ids.len().saturating_sub(1));
-                let id = ids.get(chosen).ok_or(Refusal::NoStep)?;
-                // One that has something to ask opens its own box.
-                let refused = match self.start_can_accept(id) {
-                    true => self.start_first_refused(Act::ProjectAccept, Some(id)),
-                    false => None,
-                };
-                guarded(refused, Does::Take, vec![id.clone()])
+                match ids.get(chosen) {
+                    Some(id) => guarded(self.start_take_refused(id), Does::Take, vec![id.clone()]),
+                    None => Err(no_step(NOTHING_HERE.into())),
+                }
             }
-            Screen::HowBuilt(next) => guarded(
-                self.running.then_some(Refusal::Held(Hold::Command)),
-                Does::Say,
-                vec![next.text],
-            ),
+            // The line is typed in the cockpit's own box; while a command runs
+            // here it begins as the other first steps do, and waits.
+            Screen::HowBuilt(next) => plain(Does::Say, vec![next.text]),
             Screen::OneThing(next) => plain(Does::See, vec![next.text]),
-            Screen::Tool(next) => step(next, false),
+            Screen::Tool(next) => match next.filter(Advice::has_step) {
+                Some(next) => guarded(
+                    self.start_step_refused(&next, false),
+                    Does::Next,
+                    vec![next.text],
+                ),
+                None => Err(no_step(NOTHING_HERE.into())),
+            },
+        }
+    }
+
+    /// Refused by `hold`, in its words.
+    fn start_held(&self, hold: Hold) -> Refused {
+        Refused {
+            by: Refusal::Held(hold),
+            words: self.hold_words(hold),
         }
     }
 
     /// What refuses the run, and the check of the pieces made elsewhere.
-    fn start_run_refused(&self) -> Option<Refusal> {
-        let question = || (!self.open_questions().is_empty()).then_some(Refusal::Question);
-        self.hold().map(Refusal::Held).or_else(question)
+    fn start_run_refused(&self) -> Option<Refused> {
+        let by = Refusal::Question;
+        self.hold()
+            .map(|hold| self.start_held(hold))
+            .or_else(|| (self.question_open_refusal()).map(|words| Refused { by, words }))
     }
 
     /// What refuses the first steps, whose next command is `act`. Not a command
     /// that runs here: they begin all the same, and wait for its end.
-    fn start_first_refused(&self, act: Act, unit: Option<&str>) -> Option<Refusal> {
+    fn start_first_refused(&self, act: Act, unit: Option<&str>) -> Option<Refused> {
         if self.running {
             return None;
         }
-        let question = || self.question_guard(act, unit, false);
+        let by = Refusal::Question;
         self.hold()
-            .map(Refusal::Held)
-            .or_else(|| question().map(|_| Refusal::Question))
+            .map(|hold| self.start_held(hold))
+            .or_else(|| (self.question_guard(act, unit, false)).map(|words| Refused { by, words }))
+    }
+
+    /// What refuses program `id` ([`App::start_take`]): the first steps accept
+    /// it, or a box opens: of the files to choose from, or else its Accept's,
+    /// which needs a `harness` to run.
+    fn start_take_refused(&self, id: &str) -> Option<Refused> {
+        if self.start_can_accept(id) {
+            return self.start_first_refused(Act::ProjectAccept, Some(id));
+        }
+        let asks = self
+            .project_offered(id)
+            .is_some_and(|o| o.next_held(&[], &[]).is_some());
+        (!asks && self.config.harness.is_none()).then(|| self.start_held(Hold::NoHarness))
     }
 
     /// What refuses the Next step `next`: on the finished screen (`end`) the
     /// row's own item is taken as it is, and everything else goes as Space does
     /// from the tool's row.
-    fn start_step_refused(&self, next: &Advice, end: bool) -> Option<Refusal> {
+    fn start_step_refused(&self, next: &Advice, end: bool) -> Option<Refused> {
         if end {
             if let SpaceStep::Item(it) = self.space_step(next) {
                 return self.start_item_refused(&it);
             }
         }
         if self.running {
-            return Some(Refusal::Held(Hold::Command));
+            return Some(self.start_held(Hold::Command));
         }
-        match self.space_end(Selection::Project) {
-            SpaceStep::Item(it) => self.start_item_refused(&it),
-            SpaceStep::Done | SpaceStep::Nothing => Some(Refusal::NoStep),
-            SpaceStep::Go(_) | SpaceStep::Menu => None,
-        }
+        let (step, last) = self.space_end(Selection::Project);
+        let words = match step {
+            SpaceStep::Item(it) => return self.start_item_refused(&it),
+            SpaceStep::Go(_) | SpaceStep::Menu => return None,
+            SpaceStep::Done => self.tool_done(),
+            SpaceStep::Nothing if last.text.is_empty() => NOTHING_HERE.into(),
+            SpaceStep::Nothing => last.text,
+        };
+        Some(Refused {
+            by: Refusal::NoStep,
+            words: super::steps::screen_words(&words),
+        })
     }
 
-    /// What greys the item.
-    fn start_item_refused(&self, it: &Item) -> Option<Refusal> {
-        it.greyed.as_ref()?;
-        Some(match self.hold() {
+    /// What greys the item, with its label as the menu says it.
+    fn start_item_refused(&self, it: &Item) -> Option<Refused> {
+        let why = it.greyed.as_ref()?;
+        let by = match self.hold() {
             Some(hold) => Refusal::Held(hold),
-            None if self.question_open_refusal() == it.greyed => Refusal::Question,
+            None if self.question_open_refusal().as_ref() == Some(why) => Refusal::Question,
             None => Refusal::Item,
-        })
+        };
+        let words = format!("{}: {why}", it.label);
+        Some(Refused { by, words })
     }
 
     /// A guard is up that refuses most of what Space starts: what the loop looks
@@ -412,7 +471,7 @@ impl App {
     /// What refuses Space now, for the tests that go through them all.
     #[cfg(test)]
     pub(crate) fn start_refusal(&self) -> Option<Refusal> {
-        self.start_act().err()
+        self.start_refused().map(|r| r.by)
     }
 
     /// The way out of a chat that cannot be used, for a card over the start
@@ -433,6 +492,7 @@ impl App {
 
     /// The next key or click: what was said of an early Space goes.
     pub(in crate::app) fn start_early_seen(&mut self) {
-        self.start.moment.early = None;
+        let m = &mut self.start.moment;
+        m.hid = m.early.take().is_some();
     }
 }

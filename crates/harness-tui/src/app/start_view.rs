@@ -95,6 +95,9 @@ pub const RUN_ACCEPTS: &str = "a piece that passes is accepted without asking yo
 /// The line under it.
 pub const RUN_STOPS_ON: &str = "Esc stops it after the step in hand";
 
+/// What Space says where it has no step.
+const NOTHING_HERE: &str = "Nothing here for Space to do — press d to go step by step";
+
 /// The action while the chat has a trouble: Space opens its dialog.
 pub const FIX_ACTION: &str = "press Space to see how to fix it";
 
@@ -121,6 +124,9 @@ pub struct StartScreen {
     /// when Space did not start the run, or where the begin chain stopped
     /// on Esc.
     pub note: Option<String>,
+    /// That note came by itself, with no key of the person's: an early Space's
+    /// answer stands over it, and does not take it away.
+    pub came: bool,
     /// Space was pressed while something was going, and no key since: the
     /// screen says what that is doing, in the words of the moment it is drawn
     /// ([`App::start_asked`]); nothing once it is over.
@@ -147,6 +153,7 @@ impl Default for StartScreen {
             motion: true,
             choice: 0,
             note: None,
+            came: false,
             asked: false,
             moves: false,
             chain: None,
@@ -1363,9 +1370,11 @@ impl App {
 
     /// A key while the start screen is up and nothing is open over it.
     pub(crate) fn start_key(&mut self, key: KeyEvent, ctrl_c: bool, plain: bool) -> Command {
-        self.start.note = None;
-        self.start.asked = false;
-        self.start_recheck_seen();
+        if plain && !ctrl_c && key.code == KeyCode::Char(' ') {
+            return self.start_space();
+        }
+        // One that an early Space's answer hid until now is there to be read.
+        self.start_notes_seen(self.start.moment.hid());
         if ctrl_c {
             return self.quit();
         }
@@ -1373,7 +1382,6 @@ impl App {
             return Command::None;
         }
         match key.code {
-            KeyCode::Char(' ') => return self.start_space(),
             // While the project cannot be read: read it again.
             KeyCode::Char('g') if self.unread().is_some() => return Command::Reload,
             KeyCode::Char('d') => self.start_close(),
@@ -1417,13 +1425,34 @@ impl App {
         Command::None
     }
 
+    /// A key, or a click on the action: what was said of the ones before goes.
+    /// A note that came by itself stays when it was not to be read (`hidden`).
+    fn start_notes_seen(&mut self, hidden: bool) {
+        if !(hidden && self.start.came) {
+            self.start.note = None;
+            self.start.came = false;
+        }
+        self.start.asked = false;
+        self.start_recheck_seen();
+    }
+
     /// Space, or a click on the action: the action shown, if any. Never
     /// silent: when nothing happens, the note says why and the way out
     /// (what the detail view would have said in its notice line, which is
     /// not on this screen). One that comes a moment after what it does changed
-    /// by itself does nothing ([`moment`]).
+    /// by itself does nothing ([`moment`]), and one that is refused begins
+    /// nothing.
     pub(crate) fn start_space(&mut self) -> Command {
-        if self.start_too_early() {
+        let early = self.start_too_early();
+        self.start_notes_seen(early);
+        if early {
+            return Command::None;
+        }
+        if let Some(refused) = self.start_refused() {
+            match refused.by {
+                moment::Refusal::AtWork => self.start.asked = true,
+                _ => self.start.note = Some(refused.words),
+            }
             return Command::None;
         }
         let before = self.notice.clone();
@@ -1431,7 +1460,6 @@ impl App {
         let nothing = command == Command::None
             && self.start.up
             && matches!(self.mode, Mode::Normal)
-            && !self.start.asked
             && self.start.note.is_none();
         if nothing && self.notice != before {
             self.start.note = self.notice.as_ref().map(|n| n.text.clone());
@@ -1439,42 +1467,53 @@ impl App {
         command
     }
 
-    /// [`App::start_space`]'s work, screen by screen.
+    /// Why a run cannot ask the chat, when the chat's own dialog is no way out:
+    /// the way the "Who writes" row says, in one line.
+    fn start_chat_words(&self) -> Option<String> {
+        let why = self.chat_unavailable()?;
+        let way = if self.chat_on {
+            self.chat_helper_missing()
+                .map_or(why, |(what, way)| format!("{what}: {way}"))
+        } else {
+            crate::app::faster::CHAT_OFF_WAY.to_string()
+        };
+        let mut way = format!("{way}, or press d to go step by step");
+        if let Some(c) = way.get_mut(..1) {
+            c.make_ascii_uppercase();
+        }
+        Some(way)
+    }
+
+    /// What Space says on the finished screen when no step is left.
+    fn start_end_words(&self) -> String {
+        let held = self.snapshot.held_back();
+        if held.is_empty() {
+            return "Nothing is left to do: the program is in Rust and written — d shows every \
+                    piece and its checks"
+                .into();
+        }
+        format!(
+            "The program is in Rust and written, but {} — d shows every piece and its checks",
+            crate::own_tests::reasons(&held)
+        )
+    }
+
+    /// [`App::start_space`]'s work, screen by screen, once nothing refuses it.
     fn start_space_inner(&mut self) -> Command {
-        let screen = self.start_screen();
         // While the project cannot be read, Space reads it again and
         // nothing else starts from here.
-        if self.unread().is_some() && !screen.is_busy() {
+        if self.unread().is_some() {
             return Command::Reload;
         }
-        match screen {
-            Screen::Running | Screen::Rechecking | Screen::Chain => {
-                self.start.asked = true;
+        match self.start_screen() {
+            // Refused: it is at work.
+            Screen::Running | Screen::Rechecking | Screen::Chain => Command::None,
+            Screen::Recheck(due) => self.start_recheck_run(&due),
+            Screen::Before(_) if self.start_chat_fix() => {
+                self.open_dialog(Purpose::Connection);
                 Command::None
             }
-            Screen::Recheck(due) => self.start_recheck_run(&due),
-            Screen::Before(_) => {
-                if self.start_chat_fix() {
-                    self.open_dialog(Purpose::Connection);
-                    return Command::None;
-                }
-                if let Some(why) = self.chat_unavailable() {
-                    // The way out the "Who writes" row says, in one line.
-                    let way = if self.chat_on {
-                        self.chat_helper_missing()
-                            .map_or(why, |(what, way)| format!("{what}: {way}"))
-                    } else {
-                        crate::app::faster::CHAT_OFF_WAY.to_string()
-                    };
-                    let mut way = format!("{way}, or press d to go step by step");
-                    if let Some(c) = way.get_mut(..1) {
-                        c.make_ascii_uppercase();
-                    }
-                    self.start.note = Some(way);
-                    return Command::None;
-                }
-                self.start_run()
-            }
+            Screen::Before(_) => self.start_run(),
             Screen::NeedsYou(plan) => {
                 let first = self.start_opens(&plan);
                 self.start_close();
@@ -1485,21 +1524,8 @@ impl App {
                 Command::None
             }
             Screen::End => {
-                let Some(next) = self.next_step().filter(crate::next::Advice::has_step) else {
-                    let held = self.snapshot.held_back();
-                    self.start.note = Some(if held.is_empty() {
-                        "Nothing is left to do: the program is in Rust and written — d shows every piece and its checks"
-                            .into()
-                    } else {
-                        format!(
-                            "The program is in Rust and written, but {} — d shows every piece and its checks",
-                            crate::own_tests::reasons(&held)
-                        )
-                    });
-                    return Command::None;
-                };
-                match self.space_step(&next) {
-                    super::SpaceStep::Item(it) => self.choose(&it),
+                match self.next_step().map(|next| self.space_step(&next)) {
+                    Some(super::SpaceStep::Item(it)) => self.choose(&it),
                     // A step on another row: the tool row's Space goes there.
                     _ => {
                         self.start_close();
@@ -1533,9 +1559,13 @@ impl App {
                 None => Command::None,
             },
             Screen::HowBuilt(_) => {
-                // The chain goes on once the dialog has mapped.
+                // The chain goes on once the dialog has mapped. While a command
+                // runs it waits for that, and the box stays closed.
                 self.start_chain_begin(false, None);
-                self.open_build_step()
+                match self.running {
+                    true => Command::None,
+                    false => self.open_build_step(),
+                }
             }
             Screen::OneThing(next) => {
                 self.start_close();
@@ -1545,14 +1575,7 @@ impl App {
                 }
                 Command::None
             }
-            Screen::Tool(next) => match next.filter(|n| n.has_step()) {
-                Some(_) => self.start_tool_space(),
-                None => {
-                    self.start.note =
-                        Some("Nothing here for Space to do — press d to go step by step".into());
-                    Command::None
-                }
-            },
+            Screen::Tool(_) => self.start_tool_space(),
         }
     }
 
@@ -1570,24 +1593,15 @@ impl App {
     }
 
     /// Start the plan run exactly as `y` in "Run the plan?" does: the tool
-    /// row's item with its guards, its dialog's own guards, then the
-    /// dialog closed with Run — so the same checks run, the run accepts
-    /// each green piece, and the folder it may write to is the one its
-    /// dialog's words name (here on the screen). A guard's refusal is the
-    /// note, and nothing starts.
+    /// row's item (its guards were asked before, [`App::start_space`]), its
+    /// dialog's own guards, then the dialog closed with Run — so the same checks
+    /// run, the run accepts each green piece, and the folder it may write to is
+    /// the one its dialog's words name (here on the screen). A guard's refusal
+    /// is the note, and nothing starts.
     fn start_run(&mut self) -> Command {
         let before = self.notice.clone();
         let mut it = menu::item(super::plan_run::ITEM, Action::RunPlan, None);
         it.model = true;
-        it.greyed = self
-            .chat_unavailable()
-            .or_else(|| self.busy())
-            .or_else(|| self.question_open_refusal());
-        if let Some(why) = it.greyed {
-            // The guard's own words, as the menu would grey the item.
-            self.start.note = Some(why);
-            return Command::None;
-        }
         let mut command = self.choose(&it);
         if matches!(&self.mode, Mode::Dialog(c) if matches!(c.purpose, Purpose::RunPlan(_))) {
             if let Mode::Dialog(confirm) = std::mem::replace(&mut self.mode, Mode::Normal) {

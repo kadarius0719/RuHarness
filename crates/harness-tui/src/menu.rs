@@ -528,20 +528,28 @@ impl App {
     /// Why no writing act can start now (busy, or read-only), if so:
     /// [`App::hold`] in words.
     pub fn busy(&self) -> Option<String> {
-        Some(match self.hold()? {
+        self.hold().map(|hold| self.hold_words(hold))
+    }
+
+    /// `hold` in words.
+    pub(crate) fn hold_words(&self, hold: Hold) -> String {
+        match hold {
             Hold::Command => "a command is running (one at a time)".into(),
             Hold::NoHarness => {
                 "no `harness` binary found (PATH, or --harness <path>): read-only".into()
             }
             Hold::LockUnread => format!(
                 "the writer lock could not be read ({})",
-                self.holder_error.as_ref()?
+                self.holder_error.as_deref().unwrap_or_default()
             ),
-            Hold::Elsewhere => format!(
-                "busy: {} — wait for it to finish",
-                crate::files::Busy::running_words(&self.holder.as_ref()?.command)
-            ),
-        })
+            Hold::Elsewhere => {
+                let command = self.holder.as_ref().map_or("", |h| h.command.as_str());
+                format!(
+                    "busy: {} — wait for it to finish",
+                    crate::files::Busy::running_words(command)
+                )
+            }
+        }
     }
 
     /// The pieces with a question open — a try of it in progress, whatever
