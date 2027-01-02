@@ -195,13 +195,18 @@ mod keep {
     pub const GAP: u8 = 0;
     pub const NOTE: u8 = 1;
     pub const BODY: u8 = 3;
-    pub const CELLS_LINE: u8 = 4;
-    pub const CELLS: u8 = 5;
-    pub const CRAB: u8 = 6;
-    pub const LABELS: u8 = 7;
-    pub const UNDER: u8 = 8;
-    pub const MUST: u8 = 9;
+    pub const WRITTEN: u8 = 4;
+    pub const CELLS_LINE: u8 = 5;
+    pub const CELLS: u8 = 6;
+    pub const CRAB: u8 = 7;
+    pub const LABELS: u8 = 8;
+    pub const UNDER: u8 = 9;
+    pub const MUST: u8 = 10;
 }
+
+/// The label of the folder a run writes the program to, or wrote it to. Before
+/// a run nothing else says it: its row is kept longer than the other facts.
+pub const WRITTEN_TO: &str = "Written to";
 
 /// Words at a column (from the area's left) in a style.
 #[derive(Debug, Clone)]
@@ -838,9 +843,14 @@ fn body(rows: &[Row], x: u16, w: u16) -> Vec<Line> {
                 // label's.
                 let indent = width(mark);
                 let lines = wrap_two(value, value_room.saturating_sub(indent));
+                let written = label == WRITTEN_TO;
+                let keep = match written {
+                    true => keep::WRITTEN,
+                    false => keep::BODY,
+                };
                 for (i, part) in lines.into_iter().enumerate() {
-                    let line = if i == 0 {
-                        Line::new(keep::BODY)
+                    let mut line = if i == 0 {
+                        Line::new(keep)
                             .at(x, cut(label, label_w.saturating_sub(1)), style(Role::Label))
                             .at(value_x, format!("{mark}{part}"), style(role))
                     } else {
@@ -851,8 +861,10 @@ fn body(rows: &[Row], x: u16, w: u16) -> Vec<Line> {
                         } else {
                             Role::Text
                         };
-                        Line::new(keep::BODY).at(value_x + indent, part, style(rest))
+                        Line::new(keep).at(value_x + indent, part, style(rest))
                     };
+                    // The folder goes with the words on its second line.
+                    line.rest = written && i > 0;
                     out.push(line);
                 }
             }

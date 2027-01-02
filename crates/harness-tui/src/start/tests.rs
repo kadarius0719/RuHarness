@@ -605,6 +605,48 @@ fn a_sentence_is_never_left_half_said() {
     assert!(text(&render(&start, 80, 24)).contains("up to 3 repairs."));
 }
 
+/// Where the run will write is kept longer than the other facts, and whole: in
+/// a window with less and less room the rows go in this order.
+#[test]
+fn where_it_is_written_outlasts_the_other_facts() {
+    let marks = [
+        ("the repairs", "up to 3 repairs."),
+        ("Time, cost", "Time, cost"),
+        ("the sign-in", "its sign-in is checked"),
+        ("Who writes", "Who writes"),
+        ("Esc", "Esc stops it after"),
+        ("The run", "The run"),
+        ("Moves", "Moves"),
+        ("Your C", "Your C"),
+        ("the heading", "Before you start"),
+        ("Written to", "Written to"),
+        ("the pieces' line", "19 pieces, in the plan's order"),
+    ];
+    for w in [80, 64] {
+        let mut left: Vec<&str> = marks.iter().map(|(name, _)| *name).collect();
+        let mut gone = Vec::new();
+        for h in (4..=24).rev() {
+            let screen = text(&render(&samples::before(), w, h));
+            let said = screen.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert_eq!(
+                screen.contains("~/cmark-rust"),
+                said.contains("(its own folder; your C stays as it is)"),
+                "{w}x{h}:\n{screen}"
+            );
+            for (name, words) in marks {
+                if !said.contains(words) && left.contains(&name) {
+                    left.retain(|n| *n != name);
+                    gone.push(name);
+                }
+            }
+            show(&format!("before, {w}x{h}"), &screen);
+        }
+        let order: Vec<&str> = marks.iter().map(|(name, _)| *name).collect();
+        assert_eq!(gone, order[..gone.len()], "{w} wide");
+        assert!(gone.contains(&"Written to"), "{w} wide: {gone:?}");
+    }
+}
+
 /// A value too long for the window wraps in its own column, never into
 /// the label's; past two lines it is cut at a word with `…`. A `More`
 /// line does the same.

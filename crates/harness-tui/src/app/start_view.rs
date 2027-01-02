@@ -926,7 +926,7 @@ impl App {
         }
         if let Some(r) = self.snapshot.rust_program.still_there() {
             rows.push(fact(
-                "Written to",
+                start::WRITTEN_TO,
                 format!(
                     "{}: build it there with {}",
                     self.shown_path(std::path::Path::new(&r.to), usize::MAX),
@@ -1093,7 +1093,7 @@ impl App {
         let taken: Vec<String> = plan.taken.iter().map(|t| t.id.clone()).collect();
         if let Consent::Named { folder, .. } = self.plan_run_consent(&taken) {
             rows.push(fact(
-                "Written to",
+                start::WRITTEN_TO,
                 format!(
                     "{} (its own folder; your C stays as it is)",
                     self.shown_path(&folder, usize::MAX)
