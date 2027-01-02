@@ -300,7 +300,7 @@ impl App {
             SpaceStep::Go(_) | SpaceStep::Menu => return None,
             SpaceStep::Done => self.tool_done(),
             SpaceStep::Nothing if last.text.is_empty() => NOTHING_HERE.into(),
-            SpaceStep::Nothing => last.text,
+            SpaceStep::Nothing => last.told(),
         };
         Some(Refused {
             by: Refusal::NoStep,

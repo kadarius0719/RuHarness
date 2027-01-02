@@ -6238,7 +6238,7 @@ impl App {
                 // Project view's "pick the program to move" is what Space
                 // can only say.
                 SpaceStep::Nothing if !a.text.is_empty() => {
-                    self.notice = notice(crate::next::Advice::line(&a).replacen("Next: ", "", 1));
+                    self.notice = notice(a.told());
                     return Command::None;
                 }
                 SpaceStep::Nothing => {

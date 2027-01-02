@@ -141,6 +141,12 @@ impl Advice {
         };
         format!("Next: {text}")
     }
+
+    /// The same sentence without its "Next: ": what Space says of a step it
+    /// cannot take.
+    pub fn told(&self) -> String {
+        self.line().replacen("Next: ", "", 1)
+    }
 }
 
 fn advice(text: impl Into<String>, action: Option<Action>) -> Advice {
