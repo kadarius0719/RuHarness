@@ -4493,6 +4493,15 @@ writes to it.
 | `~/Library/Caches/ruharness/perf/perf-launcher-2-<hash>/` (outside the target) | `perf run` (only when stale) |
 | `~/Library/Caches/ruharness/perf/held-runner-<hash>/` (outside the target) | the first command that runs a test program in the run or the score confinement (only when stale) |
 
+**The folder they lie in**, `~/Library/Caches/ruharness/`, holds the work folder too, and is private
+(0700) from the start, whichever command needs it first (since 2027-01-01; until then the work
+folder, which comes first, made it with the usual mode, and the programs were refused there on every
+new home folder). One left from then that others can read and not write is closed to them and used.
+One that is a link, is no folder, is not the person's, or that its mode lets others write is refused
+to the programs, before any is built or run: the error names it and says to remove it. It holds
+nothing the harness cannot make again. The work folder keeps its own rules ("Sandbox", above), and
+is not refused for that mode.
+
 ## The ledger's fixed names (docs/PROJECT-MAP-DESIGN.md §3.7)
 
 The only names the harness writes directly inside `migration/`. A `migration/` that holds
@@ -8001,7 +8010,11 @@ compiler and `nm` — `install Apple's developer tools: xcode-select --install` 
 checks — `the judge needs them to catch memory mistakes: install clang, which has them`; Rust —
 `install Rust from https://rustup.rs`, or for a pinned toolchain that is not installed the
 runner's own sentence; the other programs — `cargo install --locked --path crates/<program>`
-from the RuHarness folder. The last line: `doctor: this computer is ready to migrate a C
+from the RuHarness folder. A small program of 2 or 4 that was not run, or whose run the harness could
+not end for certain, says nothing of the compiler: since 2027-01-01 the finding is then the harness's
+own words, whole and with no other way out beside them (`no test program was run, for the small
+helper that runs test programs cannot be made ready: <the cause>. Put that right, then run this
+again`), still `MISSING` and counted. The last line: `doctor: this computer is ready to migrate a C
 program` (exit 0), or `doctor: 1 thing is missing; fix it and run harness doctor again` / `N
 things are missing; fix them …` (exit 1). A check-up that cannot be set up (no home folder) is
 an error, exit 1.
