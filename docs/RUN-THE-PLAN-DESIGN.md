@@ -395,9 +395,11 @@ against the stand-in chat only; no real limit has been met with it.
 - *The dialog* says: "It stops for three pieces in a row not moved, for Esc (after the
   step in hand), and at a usage limit, unless that is said to reset within 5 h 30 min: then it
   waits and goes on."
-- *Left:* while paused the person's own acts are refused with the running run's words
-  ("Esc stops it after this step"), though Esc ends a paused run at once; and whether a
-  real chat ends its turn at the limit (which the pause needs) or goes silent is not known.
+- *While paused* the person's own acts are refused with words of the pause's own: "the plan
+  run is paused at your usage limit — Esc ends it" (on 2026-12-09 they were the running
+  run's, "Esc stops it after this step", though Esc ends a paused run at once).
+- *Left:* whether a real chat ends its turn at the limit (which the pause needs) or goes
+  silent is not known.
 
 **Step (c), the report: the design (2026-12-09, built the same day).** The person comes back to
 the screen after hours. One card must say what happened and what needs them, and it must
