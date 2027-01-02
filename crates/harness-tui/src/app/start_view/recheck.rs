@@ -32,7 +32,7 @@ pub struct Rechecked {
 }
 
 /// "it"/"them" for `n` pieces.
-fn it_them(n: usize) -> &'static str {
+pub(super) fn it_them(n: usize) -> &'static str {
     if n == 1 {
         "it"
     } else {

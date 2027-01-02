@@ -630,7 +630,7 @@ impl App {
                 .start
                 .note
                 .clone()
-                .or_else(|| self.start_early_words(out.action.as_deref()))
+                .or_else(|| self.start_early_words())
                 .or_else(|| asked.map(s));
         }
         out.said = out.note.is_some();

@@ -8,16 +8,21 @@
 //! gives, without the shared helper that waits for the others
 //! ([`crate::app::tests::a_moment_later`]).
 
+use super::inputs_said::{changed, ASKS_AGAIN};
+use super::start_chat::{chat_idle, problem};
 use super::start_recheck::readme_shape;
 use super::start_screen::{live, up};
 use super::unread::{lands, unread};
 use super::*;
 use crate::app::asks::tests::press;
 use crate::app::recheck_run::RecheckRun;
+use crate::app::start_view::chain::Failed;
 use crate::app::start_view::moment::MOMENT;
 use crate::app::Hit;
+use crate::chat::Trouble;
 use crate::files::UnitState;
 use crate::frames::{BUSY_WAIT, IDLE_WAIT};
+use crate::project::tests::write_map;
 use crate::testutil::TmpDir;
 use crate::theme::{style, Role};
 
@@ -233,6 +238,90 @@ fn nothing_waits_after_the_persons_own_key() {
     // Without a frame in between: as fast as keys come.
     space(&mut app, next(10));
     assert!(app.plan_run.is_some(), "{:?}", app.start.note);
+}
+
+/// Every screen with an action, by what Space does on it: an early Space is
+/// answered in words that say what the next one does, as the bottom line says
+/// it; where that line is the cockpit's Next step, by that name.
+#[test]
+fn every_screen_answers_an_early_space_in_words() {
+    use super::project::{cockpit, guessed_map, header_map, project};
+    use super::start_chain::stated;
+    let tmp = TmpDir::new("moment-every");
+    let on = |tag: &str, map: &dyn Fn(&std::path::Path)| {
+        let (tmp, root) = project(tag);
+        map(&root);
+        (tmp, up(cockpit(&root)))
+    };
+    let units = |tag: &str, change: &dyn Fn(&mut UnitState)| {
+        let mut app = live(tag, &tmp);
+        for u in &mut app.files.units {
+            change(&mut u.state);
+        }
+        app
+    };
+    let (_a, begin) = on("every-begin", &|_| {});
+    let (_b, mut log) = on("every-log", &|_| {});
+    log.start_chain_begin(true, None);
+    log.start.chain.as_mut().unwrap().failed = Some(Failed {
+        at: "reading your C",
+        station: 1,
+        words: "it failed".into(),
+    });
+    let (_c, go_on) = on("every-go-on", &|root| stated(root, false));
+    let (_d, take) = on("every-take", &|root| stated(root, true));
+    let (_e, say) = on("every-say", &guessed_map);
+    let (_f, see) = on("every-see", &|root| write_map(root, &header_map("", "")));
+    let mut fix = chat_idle("every-fix");
+    fix.chat.problem = problem(Trouble::NotSignedIn);
+    let mut read = live("every-read", &tmp);
+    let _mistake = unread(&mut read);
+    // Finished, and written or not: the check on real inputs is to run again.
+    let base = super::start_screen::written("every-end");
+    let (_, change) = ASKS_AGAIN[0];
+    let mut end = changed(&base, change);
+    super::rust_program::all_in_rust(&mut end);
+    let root = crate::testutil::scratch_target("targets/zopfli", "every-tool");
+    super::rust_program::accept_start(&root);
+    let mut tool = changed(&crate::app::tests::app_of_path(&root), change);
+    super::rust_program::all_in_rust(&mut tool);
+    let first = |s: &mut UnitState| {
+        if s.in_rust() {
+            *s = UnitState::NoTestProgram;
+        }
+    };
+    let screens = [
+        ("Begin", begin),
+        ("Log", log),
+        ("GoOn", go_on),
+        ("Take", take),
+        ("Say", say),
+        ("See", see),
+        ("Fix", fix),
+        ("Read", read),
+        ("Next", up(end)),
+        ("Next", up(tool)),
+        ("Start", units("every-start", &first)),
+        ("GoOnWithRun", live("every-run", &tmp)),
+        ("Open", units("every-open", &|s| *s = UnitState::Failing)),
+        ("Check", readme_shape("every-check")),
+    ];
+    let mut seen = Vec::new();
+    for (does, mut app) in screens {
+        assert_eq!(app.start_does().as_deref(), Some(does));
+        let action = app.start_model(app.now).action.expect(does);
+        let again = match does {
+            "Read" => "to read the project again",
+            "Next" => "for the next step",
+            _ => action.strip_prefix("press Space ").expect(does),
+        };
+        waits_then_does(&mut app, again);
+        seen.push((does, action));
+    }
+    // The finished screen's line is the other way round, and the tool's has
+    // no words after Space.
+    assert!(seen[8].1.starts_with("Next: ") && seen[8].1.ends_with("— press Space"));
+    assert_eq!(seen[9].1, "press Space");
 }
 
 /// A click on the bottom line is a Space.

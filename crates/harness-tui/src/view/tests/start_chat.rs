@@ -14,7 +14,7 @@ use crate::chat::{Problem, Resolver, Trouble};
 use crate::testutil::TmpDir;
 
 /// zopfli's start screen, the chat on and not started.
-fn chat_idle(tag: &str) -> App {
+pub(super) fn chat_idle(tag: &str) -> App {
     let mut app = up(app_of("targets/zopfli", tag));
     app.chat_on = true;
     app.chat.bins = Ok(Binaries {
@@ -25,7 +25,7 @@ fn chat_idle(tag: &str) -> App {
 }
 
 /// `trouble` as the cockpit keeps it.
-fn problem(trouble: Trouble) -> Option<Problem> {
+pub(super) fn problem(trouble: Trouble) -> Option<Problem> {
     Some(Problem {
         trouble,
         seen: "what was seen".into(),

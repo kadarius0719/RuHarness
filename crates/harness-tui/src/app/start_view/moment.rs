@@ -20,11 +20,41 @@ use std::time::{Duration, Instant};
 /// How long Space does nothing.
 pub const MOMENT: Duration = Duration::from_secs(1);
 
+/// The acts of Space on the start screen, one for each screen it has an
+/// action on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Does {
+    /// Reads the project again.
+    Read,
+    /// Starts the run, the first and a later one.
+    Start,
+    GoOnWithRun,
+    /// Opens the dialog of the chat's trouble.
+    Fix,
+    /// Checks the pieces made elsewhere.
+    Check,
+    /// Opens the piece that needs the person.
+    Open,
+    /// The cockpit's Next step, on the finished screen and the tool's.
+    Next,
+    /// Opens the log of the step that failed.
+    Log,
+    /// Begins the first steps, and goes on with them.
+    Begin,
+    GoOn,
+    /// Takes the program chosen.
+    Take,
+    /// Opens the line that says how the project is built.
+    Say,
+    /// Shows the one thing in the detail view.
+    See,
+}
+
 /// What Space would do: two equal offers are the same act on the same things.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Offer {
     /// The act.
-    act: &'static str,
+    act: Does,
     /// What it is about: the pieces, the program, the step's words.
     of: Vec<String>,
     /// A guard refuses it now (a command at work, a question open).
@@ -54,7 +84,7 @@ impl App {
         if screen.is_busy() {
             return None;
         }
-        let plain = |act: &'static str, of: Vec<String>| {
+        let plain = |act: Does, of: Vec<String>| {
             Some(Offer {
                 act,
                 of,
@@ -62,9 +92,9 @@ impl App {
             })
         };
         if self.unread().is_some() {
-            return plain("read", Vec::new());
+            return plain(Does::Read, Vec::new());
         }
-        let starts = |act: &'static str, of: Vec<String>| {
+        let starts = |act: Does, of: Vec<String>| {
             Some(Offer {
                 act,
                 of,
@@ -72,27 +102,31 @@ impl App {
             })
         };
         let step = |next: Option<Advice>| -> Option<Offer> {
-            starts("step", vec![next.filter(Advice::has_step)?.text])
+            starts(Does::Next, vec![next.filter(Advice::has_step)?.text])
         };
         match screen {
             Screen::Running | Screen::Rechecking | Screen::Chain => None,
-            Screen::Recheck(due) => starts("check", due),
-            Screen::Before(_) if self.start_chat_fix() => plain("fix", Vec::new()),
+            Screen::Recheck(due) => starts(Does::Check, due),
+            Screen::Before(_) if self.start_chat_fix() => plain(Does::Fix, Vec::new()),
             Screen::Before(_) if self.chat_unavailable().is_some() => None,
             Screen::Before(plan) => {
-                starts("run", plan.taken.iter().map(|t| t.id.clone()).collect())
+                let act = match self.start_count().0 {
+                    0 => Does::Start,
+                    _ => Does::GoOnWithRun,
+                };
+                starts(act, plan.taken.iter().map(|t| t.id.clone()).collect())
             }
-            Screen::NeedsYou(plan) => plain("open", vec![self.start_opens(&plan)?]),
+            Screen::NeedsYou(plan) => plain(Does::Open, vec![self.start_opens(&plan)?]),
             Screen::End => step(self.next_step()),
-            Screen::Stopped => plain("log", Vec::new()),
-            Screen::Begin => starts("begin", Vec::new()),
-            Screen::GoOn(next) => starts("go on", vec![next.text]),
+            Screen::Stopped => plain(Does::Log, Vec::new()),
+            Screen::Begin => starts(Does::Begin, Vec::new()),
+            Screen::GoOn(next) => starts(Does::GoOn, vec![next.text]),
             Screen::Which(ids) => {
                 let chosen = self.start.choice.min(ids.len().saturating_sub(1));
-                starts("take", vec![ids.get(chosen)?.clone()])
+                starts(Does::Take, vec![ids.get(chosen)?.clone()])
             }
-            Screen::HowBuilt(next) => starts("say", vec![next.text]),
-            Screen::OneThing(next) => plain("see", vec![next.text]),
+            Screen::HowBuilt(next) => starts(Does::Say, vec![next.text]),
+            Screen::OneThing(next) => plain(Does::See, vec![next.text]),
             Screen::Tool(next) => step(next),
         }
     }
@@ -135,10 +169,10 @@ impl App {
         }
     }
 
-    /// Before a key is handled (a click on a key's name presses it): whether
-    /// what it changes on the start screen is the person's doing, for
-    /// [`App::start_by_hand`]. Not when the screen had changed by itself and
-    /// Space still waits: its second runs on.
+    /// Before a key or the mouse is handled: whether what it changes on the
+    /// start screen is the person's doing, for [`App::start_by_hand`]. Not when
+    /// the screen had changed by itself and Space still waits: its second runs
+    /// on.
     pub(crate) fn start_at_hand(&self) -> Option<bool> {
         let m = &self.start.moment;
         if !self.start.up {
@@ -148,8 +182,8 @@ impl App {
         settled.then_some(false)
     }
 
-    /// The key is handled: the screen it opened, or what it changed on the one
-    /// that was up, is known, and nothing waits.
+    /// The key or the click is handled: the screen it opened, or what it changed
+    /// on the one that was up, is known, and nothing waits.
     pub(crate) fn start_by_hand(&mut self, at_hand: Option<bool>) {
         let Some(opened) = at_hand else {
             return;
@@ -186,19 +220,37 @@ impl App {
     }
 
     /// What is said of a Space that came too early, while Space would still do
-    /// the same: `action` is the bottom line's words.
-    pub(super) fn start_early_words(&self, action: Option<&str>) -> Option<String> {
+    /// the same: what it does, as the bottom line says it.
+    pub(super) fn start_early_words(&self) -> Option<String> {
         let early = self.start.moment.early.as_ref()?;
         if self.start_offer().as_ref() != Some(early) {
             return None;
         }
+        let of = || early.of.first().map_or("", String::as_str);
         let does = match early.act {
-            "read" => " to read the project again",
-            _ => action?.strip_prefix("press Space")?,
+            Does::Read => "to read the project again".into(),
+            Does::Start => "to start the run".into(),
+            Does::GoOnWithRun => "to go on with the run".into(),
+            Does::Fix => "to see how to fix it".into(),
+            Does::Check => format!("to check {}", super::recheck::it_them(early.of.len())),
+            Does::Open => format!("to open {}", of()),
+            Does::Next => "for the next step".into(),
+            Does::Log => "to see what happened".into(),
+            Does::Begin => "to begin".into(),
+            Does::GoOn => "to go on".into(),
+            Does::Take => format!("to take {}", of()),
+            Does::Say => "to say how your project is built".into(),
+            Does::See => "to see it".into(),
         };
         Some(format!(
-            "One moment: the screen has just changed. Press Space again{does}"
+            "One moment: the screen has just changed. Press Space again {does}"
         ))
+    }
+
+    /// The act by its name here, for the tests that go through them all.
+    #[cfg(test)]
+    pub(crate) fn start_does(&self) -> Option<String> {
+        self.start_offer().map(|o| format!("{:?}", o.act))
     }
 
     /// The next key: what was said of an early Space goes.

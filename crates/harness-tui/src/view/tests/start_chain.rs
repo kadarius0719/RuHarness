@@ -61,7 +61,7 @@ fn later(app: &mut App, code: KeyCode) -> Command {
 
 /// The map once the build is said: stated, t-lzg links, t-unlzg's two
 /// questions answered when `two` (both link), else t-unlzg gone.
-fn stated(root: &Path, two: bool) {
+pub(super) fn stated(root: &Path, two: bool) {
     let mut v: serde_json::Value = serde_json::from_str(&map_text("stated", false)).unwrap();
     v["programs_not_compiled"] = serde_json::json!([]);
     if two {

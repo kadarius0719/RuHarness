@@ -702,7 +702,7 @@ type Changed = (&'static str, Option<fn(&mut Report)>);
 
 /// The states whose step is the check, each of a report of the finished
 /// program.
-const ASKS_AGAIN: [Changed; 5] = [
+pub(super) const ASKS_AGAIN: [Changed; 5] = [
     ("elsewhere", Some(|r| r.ran_at = LONG_AGO.into())),
     ("old", Some(|r| r.pieces[0].rust = "blake3:older".into())),
     (
@@ -716,7 +716,7 @@ const ASKS_AGAIN: [Changed; 5] = [
     ("unreadable", None),
 ];
 
-fn changed(app: &App, change: Option<fn(&mut Report)>) -> App {
+pub(super) fn changed(app: &App, change: Option<fn(&mut Report)>) -> App {
     match change {
         Some(change) => with_report(app, change),
         None => unreadable(app),
