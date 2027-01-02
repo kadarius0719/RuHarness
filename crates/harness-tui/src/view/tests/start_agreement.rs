@@ -4,7 +4,15 @@
 //! ([`crate::app::start_view::moment`]): by it the line is grey or not, an early
 //! Space is promised something or told the refusal. What Space does is the key's
 //! own. Two readings of the same thing can come apart, so one test presses Space
-//! on every screen that has an action, under each thing that can refuse it.
+//! on the screens it lists, under each of [`STATES`] that can be made there, and
+//! looks after the loop's next step:
+//!
+//! - refused, Space has begun nothing, and has words;
+//! - not refused, something is begun and still on after that step, a command or
+//!   a read is asked for, a box is open, or the detail view is up and says no
+//!   refusal.
+//!
+//! It does not hold that what Space does is the very thing the line names.
 //!
 //! The keys are read through the loop's own step, without the shared helper
 //! that waits the second out.
@@ -19,6 +27,7 @@ use super::start_moment::{
     to_check, two_libraries,
 };
 use super::start_screen::{up, written};
+use super::ways_out::differs_with_nothing_to_compare;
 use super::*;
 use crate::app::start_view::moment::{Refusal, MOMENT};
 use crate::menu::Hold;
@@ -99,9 +108,7 @@ fn put(app: &mut App, state: State) -> bool {
 type Met = Vec<Option<Refusal>>;
 
 /// Space on `app`'s start screen in each state, one after the other, the app put
-/// back to what it was after each. Refused: no second, nothing begun, and words.
-/// Not refused: once the second is over Space starts a command, begins the first
-/// steps or a run, opens a box, or leads to the row it names.
+/// back to what it was after each ([`one`]).
 fn agrees(app: &mut App, what: &str, failures: &mut Vec<String>, met: &mut Met) {
     let (start, selection, focus) = (app.start.clone(), app.selection.clone(), app.focus);
     let (harness, chat_on) = (app.config.harness.clone(), app.chat_on);
@@ -136,6 +143,37 @@ fn agrees(app: &mut App, what: &str, failures: &mut Vec<String>, met: &mut Met) 
     }
 }
 
+/// What the loop does next by itself, in its order, while nothing runs: a step
+/// of the set-up, of the first steps, of a run, of the check of the pieces.
+fn loop_step(app: &mut App) -> Command {
+    if app.running {
+        return Command::None;
+    }
+    let steps: [fn(&mut App) -> Command; 4] = [
+        App::setup_step,
+        App::start_chain_step,
+        |app| app.plan_run_step(Instant::now()),
+        |app| app.recheck_run_step(Instant::now()),
+    ];
+    for step in steps {
+        let command = step(app);
+        if command != Command::None {
+            return command;
+        }
+    }
+    Command::None
+}
+
+/// Something came of a Space: see the head of this file.
+fn something_began(app: &App, did: &Command) -> bool {
+    let begun = app.plan_run.is_some()
+        || app.recheck_run.is_some()
+        || app.setup.is_some()
+        || app.start_chain_on();
+    let detail_view = !app.start.up && app.notice.is_none();
+    *did != Command::None || begun || detail_view || !matches!(app.mode, Mode::Normal)
+}
+
 /// One Space: what the screen says of it, and whether that is what it does.
 fn one(app: &mut App, met: &mut Met) -> Result<(), String> {
     let t = app.now + ms(10_000);
@@ -148,11 +186,16 @@ fn one(app: &mut App, met: &mut Met) -> Result<(), String> {
         if app.start_waits() {
             return Err("the second is not over".into());
         }
-        let did = space(app, t + MOMENT + ms(10));
-        if nothing_started(app, &did) {
+        app.notice = None;
+        let mut did = space(app, t + MOMENT + ms(10));
+        if did == Command::None {
+            did = loop_step(app);
+        }
+        if !something_began(app, &did) {
             let note = &app.start.note;
+            let said = app.notice.as_ref().map(|n| &n.text);
             return Err(format!(
-                "{does:?} is offered, and Space does nothing: {note:?}"
+                "{does:?} is offered, and nothing comes of it: {note:?}, {said:?}"
             ));
         }
         return Ok(());
@@ -175,10 +218,36 @@ fn one(app: &mut App, met: &mut Met) -> Result<(), String> {
     Ok(())
 }
 
-/// The one agreement test over the product: every start screen that has an
-/// action, its variants, and every state that can refuse it. Not the screens of
-/// something at work: they have no action, and what Space says there is walked
-/// in `start_moment.rs`.
+/// A step Space cannot take is said on the tool's start screen as the detail
+/// view says it, its first letter a capital.
+#[test]
+fn a_step_space_cannot_take_is_said_as_the_detail_view_says_it() {
+    let mut app = differs_with_nothing_to_compare("agree-told");
+    all_in_rust(&mut app);
+    let mut app = up(app);
+    let t = app.now + ms(10_000);
+    frame(&mut app, t);
+    assert_eq!(app.start_refusal(), Some(Refusal::NoStep));
+    let did = space(&mut app, t + ms(10));
+    assert!(nothing_started(&app, &did), "{did:?}");
+    assert_eq!(
+        app.start.note.as_deref(),
+        Some(
+            "With its Rust the program behaves differently on a workload — change its Rust \
+             as said below"
+        )
+    );
+    let said = app.start.note.clone();
+    app.start_close();
+    app.select(Selection::Project);
+    app.space();
+    assert_eq!(app.notice.as_ref().map(|n| n.text.clone()), said);
+}
+
+/// The one agreement test: one screen for each thing Space does, its variants
+/// listed below, the suite's own fixtures, and each of [`STATES`]. Not the
+/// screens of something at work: they have no action, and what Space says there
+/// is walked in `start_moment.rs`.
 #[test]
 fn what_is_said_of_space_is_what_space_does() {
     let tmp = TmpDir::new("agree");
@@ -270,8 +339,12 @@ fn what_is_said_of_space_is_what_space_does() {
     app.snapshot.inputs = agreeing(&app);
     app.snapshot.rust_program.proposed_folder = None;
     agrees(&mut app, "no folder", &mut failures, &mut met);
+    let mut app = differs_with_nothing_to_compare("agree-differs");
+    all_in_rust(&mut app);
+    let what = "a difference, nothing to compare";
+    agrees(&mut live(up(app)), what, &mut failures, &mut met);
 
-    // Every other Next step the suite makes: each state of a piece, each speed
+    // The Next steps of the suite's fixtures: each state of a piece, each speed
     // and features journey, each map. The chat is on in some and off in others.
     let mut walk = |app: &mut App, what: &str| {
         for chat in [false, true] {

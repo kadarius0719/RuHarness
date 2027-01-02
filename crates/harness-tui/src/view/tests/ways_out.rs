@@ -57,19 +57,15 @@ fn the_cards_command_carries_the_cockpits_own_provider() {
     assert!(shown.contains("my-gateway"), "{shown}");
 }
 
-/// A unit row that behaves differently on a workload whose outputs were
-/// not kept (nothing to Compare): the Next line offers the cockpit's own
-/// way to change its Rust, on the try in use — Modify a model's Rust
-/// with a note (Space goes to that try and opens the note), Hand edit
-/// the person's own; a Rust whose making is not recorded only says so.
-#[test]
-fn a_difference_with_nothing_to_compare_offers_to_change_the_rust() {
+/// zopfli, its piece [`DIFFERS`] behaving differently on a workload whose
+/// outputs were not kept; how its Rust was made is not recorded.
+pub(super) fn differs_with_nothing_to_compare(tag: &str) -> App {
     use harness_core::perf::results as res;
-    let app = app_of("targets/zopfli", "speed-differs-change");
+    let app = app_of("targets/zopfli", tag);
     let app = write_speed_results(&app, false);
     let root = app.config.target.clone();
     let perf = harness_core::perf::perf_dir(&harness_core::ledger::Ledger::new(&root));
-    let id = "u001-katajainen";
+    let id = DIFFERS;
     let path = res::unit_path(&perf, id);
     let mut file = res::read_unit(&path, id).unwrap().unwrap();
     let r = &mut file.rows[0];
@@ -91,7 +87,21 @@ fn a_difference_with_nothing_to_compare_offers_to_change_the_rust() {
         kept: Vec::new(),
     });
     res::write_unit(&path, &file).unwrap();
-    let mut app = crate::app::tests::app_of_path(&root);
+    crate::app::tests::app_of_path(&root)
+}
+
+/// The piece of [`differs_with_nothing_to_compare`].
+const DIFFERS: &str = "u001-katajainen";
+
+/// A unit row that behaves differently on a workload whose outputs were
+/// not kept (nothing to Compare): the Next line offers the cockpit's own
+/// way to change its Rust, on the try in use — Modify a model's Rust
+/// with a note (Space goes to that try and opens the note), Hand edit
+/// the person's own; a Rust whose making is not recorded only says so.
+#[test]
+fn a_difference_with_nothing_to_compare_offers_to_change_the_rust() {
+    let id = DIFFERS;
+    let mut app = differs_with_nothing_to_compare("speed-differs-change");
     let unit = Selection::Unit(id.into());
     app.select(unit.clone());
     // Its Rust's making not recorded (the fixture): the line says so,
