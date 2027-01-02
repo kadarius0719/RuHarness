@@ -93,7 +93,7 @@ harness-tui --target targets/zopfli
 It first asks whether to trust the example's results that came with the download: type `y` and Enter. Then the start screen shows where the program is on its way to Rust and the one thing to do next, and **Space** does it.
 
 1. One of zopfli's 11 pieces came already in Rust, so the first screen says `One thing first: check 1 piece on this computer`. Space has the judge check it here; no model is asked.
-2. The next screen says what a run would move. **Space there starts the run, with no question first,** and the run uses your Claude plan. For a first look, stop here.
+2. The next screen says what a run would move. **Space there starts the run, with no question first,** and Claude Code does the run's model work on whatever it is signed in with (an API key is billed). For a first look, stop here.
 
 `d` shows every piece and every step, `s` comes back to the start screen, `i` lists the pieces, `?` is help, `q` quits. If the cockpit does not find Claude Code, the second screen says so, and Space there shows how to fix it and starts no run: the pieces that are left each need a model.
 

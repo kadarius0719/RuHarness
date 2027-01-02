@@ -7713,7 +7713,7 @@ In Part 12 the paths and the flag differ from Parts 1–11: where a row says `ta
 | You see | What it means | Do this |
 |---|---|---|
 | ``claude is not signed in: in a plain Terminal run `claude auth login`, then send again`` | Claude Code is not signed in. | Do exactly that. |
-| `The chat is unavailable…` / `harness-mcp not found` | The chat's helper program is missing. | `cargo install --locked --path crates/harness-mcp`, then restart the cockpit. |
+| `The chat is unavailable: …` | The line names the program that was not found: `claude not found` is Claude Code itself, `harness-mcp not found` is the chat's helper program. | For Claude Code: install it (Part 0). For the helper: `cargo install --locked --path crates/harness-mcp`. Then restart the cockpit. |
 | `… — the chat is off` | A safety check at start-up turned the chat off, for example because of an unexpected Claude Code setting. | Use the appendix's Plan B, which works without the chat. |
 
 ### The cockpit (Parts 4, 9, 11)

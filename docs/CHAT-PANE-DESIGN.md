@@ -291,9 +291,9 @@ What the cockpit saw: Claude Code said: Not logged in · Please run /login
 "Claude Code was not found" leads with "The cockpit looked for a program named claude on the PATH
 it was started with, and found none. … Install Claude Code first, from
 https://claude.com/claude-code, then:"; "Claude Code stopped" with "The chat's Claude Code stopped
-(what it said is below). When it is the sign-in:". "Claude Code was found, but its check failed"
-and "--chat-runtime names no program" have steps of their own. A dialog or prompt already open is
-not replaced: the notice says it instead.
+(what it said is below). When it is the sign-in:". "Claude Code was found, but its check failed",
+"--chat-runtime names no program" and "The chat's harness tools are out of date" have steps of
+their own. A dialog or prompt already open is not replaced: the notice says it instead.
 
 **Check again** ends a stopped chat, resolves the binaries again (a `claude` installed since),
 re-runs `claude --version`, and — after a failed sign-in or a stop — sends the person's last
@@ -302,9 +302,14 @@ sends nothing); a check that fails reopens the dialog.
 **While the problem stands**, every chat item (Migrate — ask in chat, Ask in chat…, the Project
 view's ask-in-chat items) is greyed with "Claude Code is not signed in — choose Check the chat's
 connection to see how to fix it", the menu offers **Check the chat's connection…**, sending is
-refused with the dialog, and a Next step that would recommend a chat item says instead "<its
-reason> — the chat does that, and it is unavailable: <why>" with Check the chat's connection as
-its item (`App::unless_chat_down`; `--no-chat` keeps the old words: the person turned it off).
+refused with the dialog, and a Next step that would recommend a chat item says instead what the
+step is, that it needs the chat, that the chat is off, and the way out: "Make the test program —
+it needs the chat, and the chat is off: Claude Code is not signed in — see how to fix it", with
+Check the chat's connection as its item (`App::unless_chat_down`, `chat_down_line`). Started
+with `--no-chat` the line ends "… needs the chat, and the chat is off — to use it, quit (q) and
+start the cockpit again without --no-chat"; where the chat's own tools were not found beside the
+cockpit it ends "… the chat is off: its tools were not found beside the cockpit — install them
+with the cockpit, then start it again". Neither of those two has an item.
 
 ## 2. What the chat may do
 

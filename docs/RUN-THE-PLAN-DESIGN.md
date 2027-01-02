@@ -369,8 +369,8 @@ chat has run it yet.
   last one learned and pays for the reading; in return no piece inherits another's long
   conversation, and the 17th piece costs what the first did.
 
-**As built, step (d) (2026-12-09).** Tested against the stand-in chat only; no real limit
-has been met with it.
+**As built, step (d) (2026-12-09; the quoted words are the screen's of 2027-01-01).** Tested
+against the stand-in chat only; no real limit has been met with it.
 - *The chat says which trouble it was:* a turn's end carries `usage_limit` only for
   Claude Code's usage limit, with the reset time when the chat was told one. Not signed
   in and credits still end the run.
