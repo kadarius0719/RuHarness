@@ -625,6 +625,7 @@ impl App {
         // that a Space came too early, else what Space says of what is going,
         // else why the project cannot be read, else how the re-check this
         // screen started ended. The first three answer the key just pressed.
+        // A running step's note is no answer, unless it says what Esc did.
         if out.note.is_none() {
             out.note = self
                 .start
@@ -632,8 +633,8 @@ impl App {
                 .clone()
                 .or_else(|| self.start_early_words())
                 .or_else(|| asked.map(s));
+            out.said = out.note.is_some();
         }
-        out.said = out.note.is_some();
         if out.note.is_none() {
             out.note = self
                 .start_recheck_unread()
@@ -819,6 +820,7 @@ impl App {
                 ));
             }
         }
+        let ends = self.run_ends() && !stops && !peek.paused;
         // The note: the pause line, else what the activity line says.
         // Paused: the fullest of the pause's sentences that fits in two
         // lines of the window.
@@ -829,7 +831,7 @@ impl App {
                 .find(|l| start::note_fits(l, w, 2))
                 .or(peek.pause_lines.last())
                 .cloned()
-        } else if self.run_ends() && !stops {
+        } else if ends {
             Some("stopping after this step".to_string())
         } else {
             self.start_activity(now)
@@ -869,7 +871,8 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
-            said: false,
+            // What Esc did; a step's own words answer no key.
+            said: ends,
         }
     }
 
@@ -1147,7 +1150,7 @@ impl App {
             cells,
             rows,
             action,
-            note: self.start.note.clone(),
+            note: None,
             keys: keys(&[
                 ("i", "the pieces"),
                 ("d", "every step, by hand"),

@@ -294,6 +294,35 @@ fn the_running_screen() {
     assert!(s.contains("2 in Rust · 1 needs you · 8 to go"), "{s}");
 }
 
+/// What a running step says of itself answers no key: in a small window it goes
+/// before the facts. What Esc did answers one, and stays.
+#[test]
+fn a_steps_own_note_goes_before_the_facts() {
+    let tmp = TmpDir::new("start-note");
+    let mut app = live("start-note", &tmp);
+    press(&mut app, KeyCode::Char(' '));
+    assert!(app.plan_run.is_some());
+    let small = |app: &mut App, what: &str| {
+        // The first height at which the note or the fact is gone.
+        let note = app.start_model(app.now).note.expect(what);
+        (4..=24)
+            .rev()
+            .map(|h| text(&render(app, 80, h)))
+            .find(|s| !(s.contains(&note) && s.contains("Now  ")))
+            .map(|s| (s.contains(&note), s.contains("Now  ")))
+    };
+    let id = app.plan_run.as_ref().unwrap().pieces[0].clone();
+    let step = app.act_argv(Act::Verify, Some(&id), None, None).unwrap();
+    app.on_spawned(&step);
+    assert!(!app.start_model(app.now).said);
+    assert_eq!(small(&mut app, "the step's"), Some((false, true)));
+    press(&mut app, KeyCode::Esc);
+    let model = app.start_model(app.now);
+    assert_eq!(model.note.as_deref(), Some("stopping after this step"));
+    assert!(model.said);
+    assert_eq!(small(&mut app, "what Esc did"), Some((true, false)));
+}
+
 /// a, paused at the usage limit: the crab asleep, the pause line the note.
 #[test]
 fn the_running_screen_paused() {

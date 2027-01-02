@@ -305,7 +305,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
-            said: false,
+            said: run.stopping() && !stops,
         }
     }
 
