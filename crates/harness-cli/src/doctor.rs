@@ -309,6 +309,9 @@ fn problem_words(check: DoctorCheck, found: &Found, mac: bool) -> String {
     let what = match found {
         Found::NotFound(program) => format!("{program} not found"),
         Found::NoToolchain(name) => return harness_oracle::missing_toolchain_sentence(name),
+        // Not the tool's fault: the harness's own words, whole, for they name
+        // what to put right, and no advice of this check's beside them.
+        Found::NoRun(why) => return safe_line(why),
         Found::Failed { step, printed } => format!("{}: {}", step_failed(step), excerpt(printed)),
         Found::TimedOut { step, secs } => {
             format!("{} did not finish within {secs} s", step_words(step))
@@ -782,6 +785,35 @@ mod tests {
             assert_eq!(w.lines[i].state, State::Missing);
             assert_eq!((w.missing, w.exit), (1, 1));
         }
+    }
+
+    /// A small program that the harness could not run: the line is the cause
+    /// with its way out, whole however long its folder's name is, and never
+    /// says to install a compiler. It is missing all the same.
+    #[test]
+    fn a_small_program_that_was_not_run_gives_the_cause_and_no_other_advice() {
+        let folder = format!("/Users/u/{}/Library/Caches/ruharness", "long/".repeat(40));
+        let why = format!(
+            "no test program was run, for the small helper that runs test programs cannot be \
+             made ready: {folder} is a link, and so on: remove the link. Put that right, then \
+             run this again"
+        );
+        for (check, thing) in [
+            (1, "the C compiler's memory checks"),
+            (3, "C and Rust together"),
+        ] {
+            let mut findings = all_ok();
+            findings[check].found = Found::NoRun(why.clone());
+            let w = words(&findings, true, &nothing());
+            assert_eq!(w.lines[check].words, format!("MISSING — {thing}: {why}"));
+            assert_eq!(w.lines[check].state, State::Missing);
+            assert_eq!((w.missing, w.exit), (1, 1));
+        }
+        // What cannot be shown safely is not, as in every line.
+        let mut findings = all_ok();
+        findings[1].found = Found::NoRun("a folder\nof two lines".into());
+        let w = words(&findings, true, &nothing());
+        assert!(w.lines[1].words.ends_with("a folder?of two lines"));
     }
 
     #[test]

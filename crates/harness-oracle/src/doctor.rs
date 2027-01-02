@@ -124,6 +124,10 @@ pub enum Found {
         /// What it printed.
         printed: String,
     },
+    /// The small program was not run, or its run came to nothing that says
+    /// anything of this computer's tools: the harness could not do its own
+    /// part. Why, and what to do about it, in the harness's words (raw, whole).
+    NoRun(String),
     /// It did not end within the runner's time limit at `step`.
     TimedOut {
         /// Where.
@@ -534,11 +538,9 @@ impl Probe<'_> {
         };
         let failed = |e: Error| match e {
             Error::Interrupted => Err(Error::Interrupted),
-            // The judge would stop here too: that is a finding.
-            e => Ok(Found::Failed {
-                step: Step::Run,
-                printed: e.to_string(),
-            }),
+            // The judge would stop here too: that is a finding, and none about
+            // the tools.
+            e => Ok(Found::NoRun(e.to_string())),
         };
         let fence = match (profile, self.host) {
             (Some(profile), Some(host)) => match Fence::new(profile, host, &run_dir) {
@@ -554,7 +556,12 @@ impl Probe<'_> {
             .test_program(bin, &[], fence.as_ref(), &env, &run_dir);
         let out = match ran {
             Ok(Ok(out)) => out,
-            Ok(Err(why)) => return Err(Error::Invariant(why)),
+            Ok(Err(why)) => {
+                return Ok(Found::NoRun(format!(
+                    "the small program could not be run: {why}. Run this again; if it says the \
+                     same, that is what to put right"
+                )))
+            }
             Err(e) => return failed(e),
         };
         Ok(match out.end {
@@ -922,6 +929,64 @@ mod tests {
             })
         );
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A small program that the harness could not run says nothing of the
+    /// compiler: the finding is the harness's own words, whole, whether the
+    /// helper that runs it could not be made ready or it was not started.
+    #[test]
+    fn a_small_program_that_was_not_run_is_said_so_with_the_cause() {
+        let dir = Scratch::create().expect("folder");
+        let runner = Runner {
+            cwd: dir.path().to_path_buf(),
+            work: dir.path().to_path_buf(),
+            root: dir.path().to_path_buf(),
+            allowlist: Vec::new(),
+            timeout: Duration::from_secs(20),
+            max_output: 1 << 20,
+            tool_profile: None,
+            tool_tmpdir: None,
+        };
+        let found = |host, name: &str| {
+            let probe = Probe {
+                runner: &runner,
+                host,
+                dir: dir.path(),
+                profile: None,
+            };
+            let found = probe.run(&dir.path().join(name), "anything");
+            match found.expect("a finding") {
+                Found::NoRun(why) => why,
+                other => panic!("{other:?}"),
+            }
+        };
+        let why = found(None, "not-there");
+        assert!(
+            why.starts_with("the small program could not be run: spawning `")
+                && why.contains("No such file or directory")
+                && why.ends_with("Run this again; if it says the same, that is what to put right"),
+            "{why}"
+        );
+        if sandbox::sandbox_mode() != "sandbox-exec" {
+            return;
+        }
+        let Some(home) = crate::testutil::TempDir::a_home("doctor-no-run") else {
+            return;
+        };
+        let host = HostDirs::of_a_new_home(home.path());
+        let cache = host.perf_cache.parent().expect("the cache folder");
+        std::fs::create_dir_all(cache).expect("folder");
+        std::fs::set_permissions(cache, std::os::unix::fs::PermissionsExt::from_mode(0o775))
+            .expect("mode");
+        let why = found(Some(&host), "not-there-either");
+        assert!(
+            why.starts_with(&format!(
+                "no test program was run, for the small helper that runs test programs cannot \
+                 be made ready: {} can be written by others than you (its mode is 775), ",
+                cache.display()
+            )) && why.ends_with(". Put that right, then run this again"),
+            "{why}"
+        );
     }
 
     #[test]

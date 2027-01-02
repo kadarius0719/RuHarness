@@ -5,7 +5,9 @@
 //! `cc` it says the compiler is MISSING with the way out, the checks that
 //! need it "not checked", exit 1; with no `claude`, a note, exit 0, and
 //! the last line says nothing here can write the Rust unless the key is set
-//! (its value said nowhere). Each run sees only the key and the providers
+//! (its value said nowhere). On a home folder with nothing in it, as a
+//! newcomer's is, it says the same as here; where the harness's own folder
+//! in it cannot be used, it says that and advises no compiler. Each run sees only the key and the providers
 //! file the test gives it, never the person's own. The words themselves are
 //! tested in `src/doctor.rs`, without a compiler.
 
@@ -354,4 +356,155 @@ fn with_no_claude_and_no_other_way_it_says_nothing_can_write_the_rust_and_exits_
     for said in [&run.stdout, &run.stderr, &json.stdout, &json.stderr] {
         assert!(!said.contains("NEVER-SHOWN"), "{said}");
     }
+}
+
+/// A home folder of the test's own, in cargo's folder for tests: the harness
+/// keeps nothing in one that lies in a temporary folder. `None`, said on
+/// stderr, where that folder is a temporary one itself, or where this computer
+/// has no sandbox or lacks a tool, each of which the check-up would say.
+fn a_home(tag: &str) -> Option<common::Scratch> {
+    let missing = ["cc", "cargo", "rustc", "nm"].into_iter().find(|tool| {
+        !std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+            .any(|dir| dir.join(tool).is_file())
+    });
+    if let Some(tool) = missing {
+        eprintln!("skipped: {tool} is not on PATH here, which a migration needs");
+        return None;
+    }
+    if !Path::new("/usr/bin/sandbox-exec").exists() {
+        eprintln!("skipped: no sandbox here, so the harness keeps no helper in the home folder");
+        return None;
+    }
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .canonicalize()
+        .unwrap();
+    if ["/private/tmp", "/private/var/folders"]
+        .iter()
+        .any(|t| base.starts_with(t))
+    {
+        eprintln!(
+            "skipped: cargo's folder for tests ({}) lies in a temporary folder, where the harness \
+             refuses a home folder",
+            base.display()
+        );
+        return None;
+    }
+    let home = base.join(format!("doctor-home-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir(&home).unwrap();
+    Some(common::Scratch::new(home))
+}
+
+/// `harness doctor` with `home` as the home folder, this computer's own Rust,
+/// and nothing that writes the Rust but a providers file of the test's own.
+/// `None`, said on stderr, where this computer's C compiler is none that the
+/// harness builds its helper with.
+fn doctor_in(home: &Path) -> Option<Run> {
+    // One folder of links for each home: the tests run side by side.
+    let tag = home.file_name().unwrap().to_string_lossy();
+    let bin = links_to(&tag, &["cc", "cargo", "rustc", "nm"]);
+    let own = PathBuf::from(std::env::var_os("HOME").expect("HOME is set"));
+    let rust = |name: &str, default: &str| {
+        std::env::var_os(name)
+            .filter(|set| !set.is_empty())
+            .map_or_else(|| own.join(default), PathBuf::from)
+    };
+    let out = Command::new(env!("CARGO_BIN_EXE_harness"))
+        .arg("doctor")
+        .env("HOME", home)
+        .env("CARGO_HOME", rust("CARGO_HOME", ".cargo"))
+        .env("RUSTUP_HOME", rust("RUSTUP_HOME", ".rustup"))
+        .env("PATH", &*bin)
+        .env("RUHARNESS_PROVIDERS", one_profile(&bin))
+        .env_remove("ANTHROPIC_API_KEY")
+        .output()
+        .expect("run harness");
+    let run = Run {
+        code: out.status.code().unwrap_or(-1),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    };
+    if run.stdout.contains("is not owned by the system") {
+        eprintln!("skipped: {}", run.stdout);
+        return None;
+    }
+    Some(run)
+}
+
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+}
+
+/// A newcomer's first command: on a home folder with nothing in it the check-up
+/// finds everything, and the harness's own folder there is private. So it does
+/// after an earlier harness, which left that folder open to be read and its
+/// helper never made.
+#[test]
+fn on_a_new_home_folder_the_first_check_up_finds_everything() {
+    let Some(home) = a_home("new") else {
+        return;
+    };
+    let cache = home.join("Library/Caches/ruharness");
+    for left in [false, true] {
+        if left {
+            std::fs::remove_dir_all(cache.join("perf")).unwrap();
+            set_mode(&cache, 0o755);
+        }
+        let Some(run) = doctor_in(&home) else {
+            return;
+        };
+        assert_eq!(run.code, 0, "{}\n{}", run.stdout, run.stderr);
+        assert!(!run.stdout.contains("MISSING"), "{}", run.stdout);
+        assert_eq!(
+            run.stdout.lines().last(),
+            Some("doctor: this computer is ready to migrate a C program")
+        );
+        assert_eq!((mode(&cache), mode(&cache.join("perf"))), (0o700, 0o700));
+    }
+}
+
+/// Where the harness's own folder cannot be used, the two checks that run a
+/// small program say why, name the folder whole and say what to do, and nothing
+/// of the compiler; they are missing all the same.
+#[test]
+fn a_cache_folder_others_can_write_is_named_and_no_compiler_is_advised() {
+    let Some(home) = a_home("open") else {
+        return;
+    };
+    let cache = home.join("Library/Caches/ruharness");
+    std::fs::create_dir_all(&cache).unwrap();
+    set_mode(&cache, 0o775);
+    let Some(run) = doctor_in(&home) else {
+        return;
+    };
+    assert_eq!(run.code, 1, "{}\n{}", run.stdout, run.stderr);
+    let lines: Vec<&str> = run.stdout.lines().collect();
+    let why = format!(
+        "no test program was run, for the small helper that runs test programs cannot be made \
+         ready: {} can be written by others than you (its mode is 775), and the harness keeps \
+         programs of its own only in a real folder that nobody else can change: remove it, and \
+         the harness makes a new folder there (it keeps nothing in it that it cannot make \
+         again). Put that right, then run this again",
+        cache.display()
+    );
+    assert_eq!(
+        lines[1],
+        format!("doctor: MISSING — the C compiler's memory checks: {why}")
+    );
+    assert_eq!(
+        lines[3],
+        format!("doctor: MISSING — C and Rust together: {why}")
+    );
+    assert_eq!(
+        lines.last().copied(),
+        Some("doctor: 2 things are missing; fix them and run harness doctor again")
+    );
+    assert!(!run.stdout.contains("install clang"), "{}", run.stdout);
+    assert_eq!(mode(&cache), 0o775);
 }
