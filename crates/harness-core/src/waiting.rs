@@ -500,7 +500,7 @@ impl<'p> Waits<'p> {
         Waits {
             root,
             tool,
-            ledger: Ledger::at(root, &crate::config::tool_dir(root, tool)),
+            ledger: Ledger::at(root, crate::config::tool_dir(root, tool)),
             lookup: crate::deps::Lookup::new(plan),
             today: std::cell::OnceCell::new(),
         }
