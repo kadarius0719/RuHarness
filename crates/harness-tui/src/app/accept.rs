@@ -18,6 +18,7 @@ use crate::project::{self, HeldSet, Offered};
 use harness_core::config::Pick as Chosen;
 use harness_core::text::safe_line;
 use harness_oracle::projectmap::accept::flag_words;
+use ratatui::text::Span;
 use std::ffi::OsString;
 
 /// The ways the person starts an accept. Each is walked against every change
@@ -349,6 +350,11 @@ const OTHER_MAP: &str = "What the map says of this program was changed";
 /// What is said when the box would say something else now.
 const OTHER_WORDS: &str = "What this box says was changed";
 
+/// What the person can do about a file that cannot be read: it is named before.
+/// Not to move the program's own file away: with it goes what its tries are held
+/// to, so nothing says any more that one of them waits for an answer.
+pub(super) const MEND: &str = "put that right, then try again";
+
 /// `what` was changed by someone else, and the person looks again.
 fn look_again(what: &str) -> String {
     format!("{what} elsewhere in the meantime: look again before you accept it.")
@@ -366,8 +372,8 @@ impl App {
             if !self.in_project_view() {
                 self.request_load(LoadWhy::Tick);
             }
-            let (why, way) = (self.reason_line(&why), self.unread_program_way(&id));
-            return Err(format!("the project cannot be read: {why} — {way}"));
+            let why = self.reason_line(&why);
+            return Err(format!("the project cannot be read: {why} — {MEND}"));
         }
         let now = self.tool_run(&id);
         // What the person saw, and what the files say.
@@ -480,32 +486,39 @@ impl App {
         Ok(Command::None)
     }
 
-    /// [`App::accept`], a refusal said in the status line, and on the start
-    /// screen, which has none, under its action.
+    /// [`App::accept`], a refusal said ([`App::say_refused`]).
     pub(super) fn accept_said(&mut self, ask: Ask) -> Command {
         let id = ask.id.clone();
         self.accept(ask).unwrap_or_else(|why| {
-            let said = format!("Accept {id}: {why}");
-            if self.start.up {
-                self.start.note = Some(said.clone());
-                self.start.came = false;
-            }
-            self.notice = notice(said);
+            self.say_refused(&format!("Accept {id}"), why);
             Command::None
         })
     }
 
-    /// What the person can do while the accept of `id` cannot read the project.
-    /// Nothing in the cockpit mends its file: `harness project accept` keeps what
-    /// was added to it, so it does not write over one it cannot read either.
-    fn unread_program_way(&self, id: &str) -> &'static str {
-        let root = &self.config.target;
-        let file = harness_core::config::tool_dir(root, id).join(harness_core::config::CONFIG_FILE);
-        if file.is_file() && ToolRun::read(root, id).is_err() {
-            "mend that file, or move it away and accept the program anew from the project view"
-        } else {
-            "put that right, then try again"
+    /// `what` was refused, for `why`. The status line is cut at the window's
+    /// width, and the way out comes last: one it has no room for is shown whole
+    /// on a card. On the start screen it stands under the action, where it wraps.
+    pub(crate) fn say_refused(&mut self, what: &str, mut why: String) {
+        let said = format!("{what}: {why}");
+        let width = match self.layout.frame.width {
+            0 => 80,
+            w => usize::from(w),
+        };
+        if self.start.up {
+            self.start.note = Some(said.clone());
+            self.start.came = false;
+        } else if Span::raw(said.as_str()).width() + 1 > width {
+            if let Some(first) = why.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            self.mode = Mode::Explain {
+                title: what.to_string(),
+                lines: vec![why],
+                scroll: 0,
+                back: None,
+            };
         }
+        self.notice = notice(said);
     }
 
     /// Read what the accept of `ask` goes by: the project, and the program when

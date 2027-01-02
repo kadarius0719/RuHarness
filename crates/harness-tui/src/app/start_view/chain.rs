@@ -50,14 +50,16 @@ pub struct Chain {
     /// ends it, the cockpit saying why).
     pub opened: bool,
     /// A box or a menu of its Accept is open ([`App::start_asks`]): closed with
-    /// no command that ended since, it ends here.
+    /// no Accept that ended since, it ends here.
     pub asks: bool,
     /// The step it stopped at, when one failed.
     pub failed: Option<Failed>,
 }
 
 /// The start screen's note when the person left what the chain asked.
-pub(crate) const LEFT: &str = "Nothing was started, and nothing goes on by itself";
+/// What came before (the check-up, the map) was done, and the program may have
+/// been accepted elsewhere.
+pub(crate) const LEFT: &str = "Nothing was accepted here, and nothing goes on by itself";
 
 /// The start screen's note when Esc stopped the chain.
 const ESC_STOPPED: &str = "Stopped after the step in hand — Space goes on from here";
@@ -139,7 +141,7 @@ impl App {
     }
 
     /// The Accept in hand asks the person something first. The chain, when it is
-    /// on, waits for that and goes on only after a command.
+    /// on, waits for that and goes on only after an Accept.
     pub(crate) fn start_asks(&mut self) {
         if let Some(c) = self.start.chain.as_mut() {
             c.asks = true;
@@ -218,7 +220,8 @@ impl App {
                 c.seen = Some(run.started);
                 if *code == Some(0) && signal.is_none() {
                     c.last_ok = Some(run.act);
-                    c.asks = false;
+                    // Another command (one of the chat's) answers no box.
+                    c.asks &= run.act != Act::ProjectAccept;
                 } else {
                     let (at, station) = step_words(run.act);
                     c.failed = Some(Failed {

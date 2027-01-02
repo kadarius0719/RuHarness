@@ -8,7 +8,7 @@
 //! stays as typed. The screen names neither the command nor a file of
 //! ours.
 
-use super::accept::Ask;
+use super::accept::{Ask, MEND};
 use super::project_view::OpenNow;
 use super::{notice, Act, App, Command, LoadWhy, Mode, Pending};
 use crate::project;
@@ -514,16 +514,14 @@ impl App {
         // What it says and what its line starts with is what holds now: another
         // terminal may have accepted it since the last read.
         if let Err(why) = self.read_program(id) {
-            let line = self.reason_line(&why);
-            self.notice = notice(format!(
-                "{}: the project cannot be read: {line}",
-                run_step(id)
-            ));
+            let why = format!("the project cannot be read: {}", self.reason_line(&why));
+            if self.in_project_view() {
+                self.say_refused(&run_step(id), format!("{why} — {MEND}"));
+                return Command::None;
+            }
             // The tool's screens say so as they always do.
-            return match self.in_project_view() {
-                true => Command::None,
-                false => Command::Reload,
-            };
+            self.notice = notice(format!("{}: {why}", run_step(id)));
+            return Command::Reload;
         }
         // The Next step behind it still names it while it is open; closed
         // with nothing changed, the Next step after the set-up moves on.
