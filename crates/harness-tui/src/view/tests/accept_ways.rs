@@ -1,12 +1,19 @@
 //! Every way the cockpit starts a `project accept`
 //! ([`crate::app::accept::Way::ALL`]), against every change another terminal
-//! can make between the last read and the last key ([`Change::ALL`]). Each test
+//! can make between the last read and the last key ([`Change::after`]). Each test
 //! here changes only files, lets a read land or not, and presses the keys. What
 //! starts never goes over what the files hold unless the person was told of it
 //! first, and a refusal names something a screen shows.
 //!
-//! A new way or a new change that is not walked does not compile: [`begin`],
-//! [`after`] and [`Change::made`] match each of them.
+//! A new way or a new change has to be given its place in the walk, or it does
+//! not compile: [`after`] and [`Change::after`] match each of them, and the walk
+//! goes by them alone.
+//!
+//! Not walked: the statement of how the project is built, written, changed or
+//! taken away; a map older than that statement; a library; a choice asked only
+//! after another one; a map that cannot be read, or does not name the program
+//! any more. Nor what keeps every command from starting (one at work elsewhere,
+//! no `harness`), which the start screen's own tests walk.
 
 use super::project::cockpit;
 use super::start_screen::up;
@@ -14,6 +21,7 @@ use super::support::keep_answer_in;
 use super::*;
 use crate::app::accept::Way;
 use crate::app::asks::tests::{finished_rust_try, press};
+use crate::app::start_view::chain::LEFT;
 use crate::app::tests::{arm, key, strs};
 use crate::app::typed_ask::ToolRun;
 use crate::menu::{item, Action};
@@ -36,6 +44,10 @@ const NAMED: &str = "mine";
 enum Change {
     /// The program accepted with other flags, under another run name.
     FlagsSet,
+    /// The same flags, under another run name.
+    NameChanged,
+    /// The same flags and name, the other file kept.
+    FileChanged,
     /// Its flags taken out.
     FlagsRemoved,
     /// A question posed, for a try of one of its pieces.
@@ -53,16 +65,27 @@ enum Change {
 }
 
 impl Change {
-    const ALL: [Change; 8] = [
-        Change::FlagsSet,
-        Change::FlagsRemoved,
-        Change::QuestionPosed,
-        Change::KeptThenAccepted,
-        Change::KeptThenOtherC,
-        Change::OneFileMore,
-        Change::FileGone,
-        Change::FileBroken,
-    ];
+    /// The change walked after this one: each has one, or is the last.
+    fn after(self) -> Option<Change> {
+        match self {
+            Change::FlagsSet => Some(Change::NameChanged),
+            Change::NameChanged => Some(Change::FileChanged),
+            Change::FileChanged => Some(Change::FlagsRemoved),
+            Change::FlagsRemoved => Some(Change::QuestionPosed),
+            Change::QuestionPosed => Some(Change::KeptThenAccepted),
+            Change::KeptThenAccepted => Some(Change::KeptThenOtherC),
+            Change::KeptThenOtherC => Some(Change::OneFileMore),
+            Change::OneFileMore => Some(Change::FileGone),
+            Change::FileGone => Some(Change::FileBroken),
+            Change::FileBroken => None,
+        }
+    }
+
+    /// They all. One that [`Change::after`] leads to from none of the others is
+    /// never constructed, and the gate's clippy refuses that.
+    fn all() -> impl Iterator<Item = Change> {
+        std::iter::successors(Some(Change::FlagsSet), |c| c.after())
+    }
 
     /// Make it, in the files.
     fn made(self, w: &mut World) {
@@ -74,8 +97,10 @@ impl Change {
             std::fs::rename(w.aside(), tool_dir(&root)).unwrap();
         }
         match self {
-            Change::FlagsSet => w.accepted_with("other", Some("-d")),
-            Change::FlagsRemoved => w.accepted_with("lzg", None),
+            Change::FlagsSet => w.accepted_with("other", Some("-d"), MINI),
+            Change::NameChanged => w.accepted_with("other", Some("-c"), MINI),
+            Change::FileChanged => w.accepted_with("lzg", Some("-c"), DECODE),
+            Change::FlagsRemoved => w.accepted_with("lzg", None, MINI),
             Change::QuestionPosed => {
                 let mut r = finished_rust_try("u-encode", "a-0000000000e1");
                 r.outcome = "in-progress".into();
@@ -218,9 +243,9 @@ impl World {
         crate::project::tests::write_map(&self.dir.0, &map.to_string());
     }
 
-    /// The program's file, as an accept of it leaves it: [`MINI`] chosen from
-    /// two files, where the map asks.
-    fn accepted_with(&self, name: &str, flags: Option<&str>) {
+    /// The program's file, as an accept of it leaves it: `keep` chosen from two
+    /// files, where the map asks.
+    fn accepted_with(&self, name: &str, flags: Option<&str>, keep: &str) {
         let file = tool_dir(&self.dir.0).join("harness.toml");
         let text = std::fs::read_to_string(&file).unwrap();
         let text = text.split("[oracle.whole_program]").next().unwrap();
@@ -232,7 +257,7 @@ impl World {
             }
             if l.starts_with("configuration = ") && !self.files.is_empty() {
                 out += &format!(
-                    "picks = [{{ definers = [\"{DECODE}\", \"{MINI}\"], keep = \"{MINI}\", \
+                    "picks = [{{ definers = [\"{DECODE}\", \"{MINI}\"], keep = \"{keep}\", \
                      by = \"person\" }}]\n"
                 );
             }
@@ -352,7 +377,7 @@ fn begin(way: Way, gone: bool) -> World {
         told: false,
     };
     w.writes_map();
-    w.accepted_with("lzg", Some("-c"));
+    w.accepted_with("lzg", Some("-c"), MINI);
     match way {
         Way::RunDialog => {
             let mut config = w.app.config.clone();
@@ -402,12 +427,19 @@ fn holds(w: &World, way: Way, change: Option<Change>, argv: &[String], what: &st
     let disk = ToolRun::read(&w.dir.0, LZG_TOOL).ok();
     // Flags given elsewhere are written over only by who was told of them.
     let said = argv.iter().find_map(|a| a.strip_prefix("--run-with="));
-    let changed = matches!(change, Some(Change::FlagsSet | Change::FlagsRemoved));
+    let changed = match change {
+        Some(Change::FlagsSet | Change::FlagsRemoved) => true,
+        // The run dialog shows neither, and its accept keeps them as they are.
+        Some(Change::NameChanged | Change::FileChanged) => way != Way::RunDialog,
+        _ => false,
+    };
     assert!(w.told || !changed, "{what}: not told: {argv:?}");
     let types = matches!(way, Way::RunDialog | Way::TryAgain);
     assert_eq!(said, types.then_some(TYPED), "{what}");
     // So is a run name.
     let name = value("--run-name").unwrap_or_else(|| "lzg".into());
+    let kept = (disk.iter().flat_map(|d| &d.picks)).find(|p| p.by == "person");
+    let kept = kept.map(|p| p.keep.clone());
     let of_disk = disk.map_or("lzg".into(), |d| d.run_name);
     assert!(
         name == of_disk || way == Way::AcceptNamed && name == NAMED,
@@ -421,8 +453,9 @@ fn holds(w: &World, way: Way, change: Option<Change>, argv: &[String], what: &st
             assert_eq!(*from, w.files, "{what}: chosen from other files");
         }
         (Some(keep), None) => {
-            assert!(types && keep == format!("d1={MINI}"), "{what}: {keep}");
-            assert!(w.files.contains(&MINI), "{what}: it is gone");
+            let kept = kept.expect(what);
+            assert!(types && keep == format!("d1={kept}"), "{what}: {keep}");
+            assert!(w.files.contains(&kept.as_str()), "{what}: it is gone");
         }
         (None, _) => assert!(w.files.is_empty(), "{what}: no file: {argv:?}"),
     }
@@ -490,7 +523,7 @@ fn no_way_writes_over_what_another_terminal_said() {
                 assert!(keys < 8, "{quiet}: {:?}", w.app.mode);
             }
             assert!(!w.told, "{quiet}: told of a change");
-            for change in Change::ALL {
+            for change in Change::all() {
                 for at in 0..keys {
                     for lands in [false, true] {
                         let what = format!(
@@ -535,7 +568,8 @@ fn walk(mut w: World, way: Way, change: Change, begun: bool, what: &str) {
         Change::FileBroken => {
             let why = end.expect_err(what);
             assert!(
-                why.contains("the project cannot be read: parse error in"),
+                why.contains("the project cannot be read: parse error in")
+                    && why.contains("mend that file, or move it away and accept"),
                 "{what}: {why}"
             );
         }
@@ -627,11 +661,133 @@ fn a_choice_linking_settled_is_said_as_it_is() {
 #[test]
 fn a_changed_line_is_shown_over_what_was_typed() {
     let mut w = begin(Way::TryAgain, false);
-    w.accepted_with("lzg", Some("-d"));
+    w.accepted_with("lzg", Some("-d"), MINI);
     assert_eq!(w.presses(false), Command::None);
     let Mode::Typed(t) = &w.app.mode else {
         panic!("no dialog: {:?}", w.app.mode)
     };
     assert!(t.moved);
     assert_eq!(t.input, TYPED);
+}
+
+/// Both ways out that the refusal of a broken file names: the file mended, and
+/// the file moved away and the program accepted anew.
+#[test]
+fn a_broken_file_is_mended_or_moved_away() {
+    for mended in [true, false] {
+        let mut w = begin(Way::AcceptAgain, false);
+        let file = tool_dir(&w.dir.0).join("harness.toml");
+        let whole = std::fs::read_to_string(&file).unwrap();
+        Change::FileBroken.made(&mut w);
+        goes_on(&mut w, false, "broken").unwrap_err();
+        match mended {
+            true => std::fs::write(&file, whole).unwrap(),
+            false => std::fs::rename(&file, w.dir.0.join("moved-away")).unwrap(),
+        }
+        w.reads();
+        let row = Selection::Program(LZG_TOOL.into());
+        let items = w.app.project_menu_items_on(&row);
+        let label = match mended {
+            true => "Accept again…",
+            false => "Accept this program",
+        };
+        let it = items.iter().find(|i| i.label == label).expect(label);
+        assert_eq!(it.greyed, None, "{label}");
+        let argv = goes_on(&mut w, false, label).expect(label);
+        assert!(argv.contains(&format!("d1={MINI}")), "{argv:?}");
+    }
+}
+
+/// A tool whose plan cannot be read is not one with no question open, whichever
+/// read of the project view found it so.
+#[test]
+fn a_plan_that_cannot_be_read_refuses() {
+    let mut w = begin(Way::AcceptAgain, false);
+    std::fs::write(ledger(&w.dir.0).plan_path(), "[broken").unwrap();
+    w.reads();
+    let guard = |app: &App| {
+        app.question_guard(crate::app::Act::ProjectAccept, Some(LZG_TOOL), false)
+            .expect("it is refused")
+    };
+    let why = guard(&w.app);
+    assert!(why.starts_with("tool t-lzg cannot be read: "), "{why}");
+    let why = goes_on(&mut w, false, "no plan to read").unwrap_err();
+    assert!(why.contains("put that right, then try again"), "{why}");
+}
+
+/// What the loop does by itself once a key was handled and nothing runs: the
+/// set-up's step, then the first steps'.
+fn by_itself(app: &mut App) -> Command {
+    for _ in 0..4 {
+        for step in [App::setup_step, App::start_chain_step] {
+            let command = step(app);
+            if command != Command::None {
+                return command;
+            }
+        }
+    }
+    Command::None
+}
+
+/// Esc in what the first steps ask means not now: the program was accepted
+/// elsewhere meanwhile, and its tool is opened by the next Space, not by itself.
+/// So for the box, for the menu of the files to keep, and for a refusal.
+#[test]
+fn what_the_first_steps_ask_is_left_with_esc() {
+    let leave = |w: &mut World, what: &str| {
+        let esc = KeyEvent::from(KeyCode::Esc);
+        assert_eq!(w.app.on_key(esc, Instant::now()), Command::None, "{what}");
+        stands(w, LEFT, what);
+    };
+    /// Nothing goes on, the note says so, and Space has an act.
+    fn stands(w: &mut World, says: &str, what: &str) {
+        assert_eq!(by_itself(&mut w.app), Command::None, "{what}");
+        assert!(w.app.setup.is_none(), "{what}: {:?}", w.app.setup);
+        assert!(!w.app.start_chain_on(), "{what}");
+        assert_eq!(w.app.mode, Mode::Normal, "{what}");
+        let shown = w.app.start_model(Instant::now());
+        let note = shown.note.unwrap_or_default();
+        assert!(note.contains(says), "{what}: {note}");
+        assert!(shown.action.is_some(), "{what}");
+        assert!(w.app.start_does().is_some(), "{what}");
+    }
+
+    let mut w = begin(Way::FirstSteps, false);
+    Change::FlagsSet.made(&mut w);
+    assert_eq!(w.presses(false), Command::None);
+    assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
+    leave(&mut w, "the box");
+    assert_eq!(w.app.start_does().as_deref(), Some("GoOn"));
+    // The next Space goes on with what the screen says.
+    let t = w.app.now + Duration::from_secs(10);
+    w.app.start_drawn(t);
+    w.app.start_arm(t + Duration::from_secs(2), false);
+    w.app.on_key(
+        KeyEvent::from(KeyCode::Char(' ')),
+        t + Duration::from_secs(3),
+    );
+    assert!(w.app.start_chain_on(), "{:?}", w.app.start.note);
+    let did = by_itself(&mut w.app);
+    assert!(did != Command::None || w.app.setup.is_some());
+
+    // A program with a file to choose, taken on that screen.
+    let takes = || {
+        let mut w = begin(Way::Accept, false);
+        w.app = up(cockpit(&w.dir.0));
+        assert_eq!(w.app.start_take(LZG_TOOL.into()), Command::None);
+        assert!(matches!(w.app.mode, Mode::Menu(_)), "{:?}", w.app.mode);
+        w
+    };
+    leave(&mut takes(), "the menu");
+    let mut w = takes();
+    Change::FileBroken.made(&mut w);
+    assert_eq!(w.presses(true), Command::None);
+    stands(&mut w, "the project cannot be read", "a refusal after it");
+
+    // Refused at once: nothing is begun.
+    let mut w = begin(Way::Accept, false);
+    w.app = up(cockpit(&w.dir.0));
+    Change::FileBroken.made(&mut w);
+    assert_eq!(w.app.start_take(LZG_TOOL.into()), Command::None);
+    stands(&mut w, "the project cannot be read", "a refusal at once");
 }

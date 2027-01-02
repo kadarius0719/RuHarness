@@ -9,6 +9,7 @@
 //! gives, without the shared helper that waits for the others
 //! ([`crate::app::tests::a_moment_later`]).
 
+use super::as_it_builds::bare_guess;
 use super::inputs_said::{changed, ASKS_AGAIN};
 use super::start_chat::{chat_idle, problem};
 use super::start_how_run::mapped;
@@ -377,6 +378,27 @@ fn refused_by(refusal: Refusal, tag: &str, tmp: &TmpDir) -> Refused {
             },
             "has a question open",
         ),
+        // The project's map made again, with what says how it is built or not.
+        Refusal::Needs => {
+            let root = tmp.0.join(tag).join("liblzg");
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("a.c"), "int main(void) { return 0; }\n").unwrap();
+            write_map(&root, &map_text("stated", false));
+            let mut app = up(super::project::cockpit(&root));
+            app.start.choice = 1;
+            (
+                app,
+                |app| {
+                    bare_guess(&app.config.target, true, true);
+                    app.reload_project();
+                },
+                |app| {
+                    write_map(&app.config.target, &map_text("stated", false));
+                    app.reload_project();
+                },
+                "waits until you say how the project is built",
+            )
+        }
         // Everything checked; the folder to write to can be proposed or not.
         Refusal::Item => {
             let mut app = to_check(tag, false);
@@ -399,8 +421,8 @@ pub(super) fn agreeing(app: &App) -> crate::inputs::InputsRead {
 /// The second belongs to an act, never to a refusal. Each way Space is refused
 /// on the start screen: when it comes by itself nothing waits, and Space gets
 /// the refusal's own words; when it goes and an act is there again, by itself,
-/// the second begins. Then the screen where the same program is taken or not by
-/// whether a file has to be chosen first: "which program?" with libraries only.
+/// the second begins. Then a program whose Accept opens a box: "which program?"
+/// with libraries only.
 #[test]
 fn no_refusal_waits_and_each_gives_its_words() {
     let tmp = TmpDir::new("moment-refusals");
@@ -1209,21 +1231,72 @@ fn the_first_steps_wait_for_the_command_that_runs_here() {
     assert_eq!(walked, first.len());
 }
 
-/// "Which program?" with no `harness`: one with a file to choose opens that
-/// choice, which needs none.
+/// "Which program?" with no `harness`: one with a file to choose is refused
+/// before that choice, which nothing could come of.
 #[test]
-fn a_file_to_choose_needs_no_harness() {
+fn a_file_to_choose_needs_a_harness() {
     let (_tmp, mut app) = on("moment-file", &|root| {
         write_map(root, &map_text("stated", false))
     });
     app.config.harness = None;
     app.start.choice = 1;
     seen(&mut app);
+    let no = Some(Refusal::Held(Hold::NoHarness));
+    assert_eq!(app.start_refusal(), no);
+    let t = app.now + ms(10_000);
+    frame(&mut app, t);
+    let did = space(&mut app, t + ms(10));
+    assert!(nothing_started(&app, &did), "{did:?} {:?}", app.mode);
+}
+
+/// "Which program?" while nothing says how the project is built: one that waits
+/// for that is refused, and both ways the refusal names are there.
+#[test]
+fn a_program_that_waits_for_the_build_names_ways_that_are_there() {
+    let (_tmp, mut app) = on("moment-needs", &|root| bare_guess(root, true, true));
+    app.start.choice = 1;
+    seen(&mut app);
+    let t = app.now + ms(10_000);
+    frame(&mut app, t);
+    let did = space(&mut app, t + ms(10));
+    assert!(nothing_started(&app, &did), "{did:?} {:?}", app.mode);
+    assert_eq!(
+        app.start.note.as_deref(),
+        Some(
+            "t-unlzg waits until you say how the project is built: press d, then Enter, and \
+             choose Say how the project is built. Or take t-lzg, which builds as it is"
+        )
+    );
+    let s = frame(&mut app, t + ms(20));
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains("which builds as it is"), "{s}");
+    // The one beside it is taken.
+    at(&mut app, KeyCode::Up, t + ms(30));
     assert_eq!(app.start_does().as_deref(), Some("Take"));
+    at(&mut app, KeyCode::Down, t + ms(40));
+    // The item is in the menu that Enter opens.
+    at(&mut app, KeyCode::Char('d'), t + ms(50));
+    at(&mut app, KeyCode::Enter, t + ms(60));
+    let Mode::Menu(m) = &app.mode else {
+        panic!("{:?}", app.mode)
+    };
+    let says = |i: &crate::menu::Item| i.label.starts_with("Say how the project is built");
+    assert!(m.items.iter().any(|i| says(i) && i.greyed.is_none()));
+}
+
+/// Esc in the line that says how the project is built: nothing goes on, in the
+/// key's own pass.
+#[test]
+fn the_build_line_left_ends_the_first_steps() {
+    let (_tmp, mut app) = on("moment-build-left", &super::project::guessed_map);
+    seen(&mut app);
     let t = app.now + ms(10_000);
     frame(&mut app, t);
     space(&mut app, t + ms(10));
-    assert!(matches!(app.mode, Mode::Menu(_)), "{:?}", app.start.note);
+    assert!(matches!(app.mode, Mode::Typed(_)), "{:?}", app.mode);
+    assert!(app.start_chain_on());
+    at(&mut app, KeyCode::Esc, t + ms(20));
+    assert!(!app.start_chain_on());
 }
 
 /// Runs that differ on real inputs are read on their own row: the finished

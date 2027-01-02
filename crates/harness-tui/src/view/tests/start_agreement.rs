@@ -19,6 +19,7 @@
 //! The keys are read through the loop's own step, without the shared helper
 //! that waits the second out.
 
+use super::as_it_builds::bare_guess;
 use super::inputs_said::{changed, ASKS_AGAIN};
 use super::project::with_chat;
 use super::project_groups::groups_map;
@@ -281,6 +282,14 @@ fn what_is_said_of_space_is_what_space_does() {
     let (_b, mut file) = on("agree-file", &write(map_text("stated", false)));
     file.start.choice = 1;
     let (_c, mut libraries) = two_libraries("agree-libraries");
+    // One that waits until somebody says how the project is built, beside one
+    // that builds as it is.
+    let (_e, mut needs) = on("agree-needs", &|root| bare_guess(root, true, true));
+    assert_eq!(needs.start_does().as_deref(), Some("Take"));
+    needs.start.choice = 1;
+    assert_eq!(needs.start_refusal(), Some(Refusal::Needs));
+    let what = "which program, the build not said";
+    agrees(&mut needs, what, &mut failures, &mut met);
     for (what, app) in [
         ("which program, a box", &mut boxed),
         ("which program, a file to choose", &mut file),
