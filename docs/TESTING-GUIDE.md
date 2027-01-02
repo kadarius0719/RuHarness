@@ -6544,11 +6544,11 @@ harness project accept t-lzg
 **You should see.**
 
 ```text
-project accept t-lzg: run on the three sample files with no flags, the program printed 808 bytes, 16,400 bytes and nothing, and ended well each time: the whole-program check is on. If it should be run with flags, accept it again with --run-with.
+project accept t-lzg: run on the three sample files with no flags, the program printed 808 bytes, 16,400 bytes and nothing, and ended well each time: the whole-program check is on, the program run with no flags. If it should be run with flags, accept it again with --run-with.
 project accept: wrote migration/tools/t-lzg/harness.toml (4 file(s), linked, run as lzg; configuration make, flags -O3 -Isrc/include); read it with `cat migration/tools/t-lzg/harness.toml`, then scan it: `harness scan --target . --tool t-lzg`
 ```
 
-Accept tried each program on three small sample files, as the whole-program check will (it runs the all-C program and the program with its Rust on them and compares what they print). `lzg` printed something each time, so its check is on. `unlzg` printed nothing (the samples are not compressed files), so its check stays off; you will not use `unlzg` in this part. Part 6 ran `lzg` with `-9`: you give the tool the same in Step 12.14.
+Accept tried each program on three small sample files, as the whole-program check will (it runs the all-C program and the program with its Rust on them and compares what they print). `lzg` ended well each time and printed something, not the same for each file, so its check is on. `unlzg` printed nothing (the samples are not compressed files), so its check stays off; you will not use `unlzg` in this part. Part 6 ran `lzg` with `-9`: you give the tool the same in Step 12.14.
 
 **Run.** Read what it wrote.
 
@@ -7401,7 +7401,7 @@ Next: Accept t-benchmark — it asks for the file — press Space
    It writes: the tool's build configuration, migration/tools/t-unlzg/harness.toml (a tool accepted before keeps its results and what you added to that file).
    ```
 
-   then at the bottom `[ Cancel  Esc ] [ Accept  y ]`; `c` shows `Command:` and the exact command, ending `harness project accept t-unlzg --target ~/lzg-cockpit --keep d1=d1.2` (the command names the decision `d1` and the file you chose by its number in the map, `d1.2`).
+   then at the bottom `[ Cancel  Esc ] [ Accept  y ]`; `c` shows `Command:` and the exact command, ending `harness project accept t-unlzg --target ~/lzg-cockpit --keep d1=src/lib/decode.c` (the command names the decision `d1` and the file you chose by its path).
 
 5. Wait for `ready: → then Enter, or y`, then press `y`. **You should see** the line under the panes say `Accept t-unlzg` running, then the tool's screen open by itself, and `Scan the project` and then `Make the plan` run one after the other (each named on the line under the panes while it runs). When they end, the screen shows the tool `t-unlzg` with its pieces under `Pieces`, the line under the panes `The plan has N pieces now — c shows what changed`, and the Next line `Next: Say how t-unlzg is run — its whole-program check is off until you do — press Space` (the trial of Step 12.5: `t-unlzg` decompresses, the sample files are not compressed, so it printed nothing on them; the next item's dialog says so in full). `c` now shows what the three said, in order, each under its own heading: `Accept t-unlzg` (with what its trial found), `Scan the project` and `Make the plan` (`↓` to read on). Had the scan or the plan failed, the cockpit would have stopped there with the failure on screen (`c` then opens on the failed step's words), and `Scan the project` and `Make the plan` stay in the tool row's menu.
 6. Press `Space`. **You should see** a small dialog titled `How is t-unlzg run?`:
@@ -7411,8 +7411,10 @@ Next: Accept t-benchmark — it asks for the file — press Space
    but printed nothing on any sample (the check compares what the program
    prints), so its whole-program check is off.
 
-   Type the flags it takes before its input file, such as -d or -c -9. Leave
-   this empty if it takes only the input file.
+   Type the flags it takes before its input file, such as -c or -c -9. Leave
+   this empty if it takes only the input file. This check reads what the
+   program prints: one that writes a file beside its input needs the flag
+   that prints instead.
 
    Flags: ▏
 
@@ -7460,7 +7462,7 @@ harness-tui --steps --target ~/lzg-cockpit --no-chat
 
 **Do.** One key at a time: press `↑` or `↓` until `t-lzg` (`links`) is highlighted. **You should see** `Next: Accept t-lzg — press Space`. Press `Space`, wait for `ready: → then Enter, or y`, and press `y`.
 
-**You should see** the Accept run, then the tool's screen open by itself while its scan and its plan run, as in Step 12.28. The Accept tried `lzg` on the sample files as in Step 12.5 and it printed something, so its whole-program check is on, with the program run with its input file alone, and no `Say how t-lzg is run` step follows (`c` shows the Accept's words, then the scan's and the plan's, each under its own heading).
+**You should see** the Accept run, then the tool's screen open by itself while its scan and its plan run, as in Step 12.28. The Accept tried `lzg` on the sample files as in Step 12.5, and it ended well each time and printed something, not the same for each file, so its whole-program check is on, with the program run with its input file alone, and no `Say how t-lzg is run` step follows (`c` shows the Accept's words, then the scan's and the plan's, each under its own heading).
 
 **What it means.** The first three steps, the project's, are done for `t-lzg`, and the cockpit went on with the next two, scan and plan, by itself: they need no decision and no model.
 
@@ -7584,7 +7586,7 @@ Can the cockpit take a program from map to accepted Rust? Yes: scan, plan and Ac
 - [ ] After changing `version.c`, the map named `t-lzg` as changed, and `state status` began with the note (Steps 12.16–12.17).
 - [ ] Step 12.21 ended `verify: u-version GREEN — status set to verified`.
 - [ ] Step 12.26 wrote `migration/map/config.toml` from the cockpit, and after Step 12.27's map the Next step said `Next: Accept t-benchmark — it asks for the file — press Space` (the program the cursor is on; the line never picks one for you).
-- [ ] Step 12.28's dialog showed `harness project accept t-unlzg --target … --keep d1=d1.2`.
+- [ ] Step 12.28's dialog showed `harness project accept t-unlzg --target … --keep d1=src/lib/decode.c`.
 - [ ] After Step 12.29's Accept, the step line showed `Test program 0/3 ○`, with `u-lzg` as `moves last (the program's start)`.
 - [ ] Step 12.33 showed `⚑ u-version waiting for your answer` before the answer.
 - [ ] Step 12.34 ended `✓ u-version done`, its step line the tool row's, `… Test program 1/3 ○ · Rust 1/3 · Accept Rust 1/3`.
@@ -7734,7 +7736,7 @@ In Part 12 the paths and the flag differ from Parts 1–11: where a row says `ta
 |---|---|---|
 | `verify` ends RED unexpectedly (exit 10) | A check failed. | Read the `[FAIL]` lines. For `differential-driver`, compare the first lines of both outputs: `head -n 2 targets/lzg/migration/build/u-checksum/drv_c.out` and the same for `drv_rs.out` (Part 12: `migration/tools/t-lzg/build/u-version/drv_c.out`). |
 | `verify: skipped <feature>/<scenario>: …` | The C itself could not run that scenario reliably, for example because its output differs between runs. | Do what the line says. A skip never blocks your work. |
-| `verify: [SKIP] whole-program — not run: …` | The tool has no `[oracle.whole_program]` section yet: accept tried the program and it did not print, or did not end well. It is not a failure. | Say how the program is run: `harness project accept <id> --run-with=<flags>` (Step 12.14). |
+| `verify: [SKIP] whole-program — not run: …` | The tool has no `[oracle.whole_program]` section yet: accept tried the program and it printed nothing, printed the same for each sample file, or did not end well. It is not a failure. | Say how the program is run: `harness project accept <id> --run-with=<flags>` (Step 12.14). |
 | `git status` shows changed `oracle-latest.*` files after a plain re-verify | Your Rust or clang version changed since the verdict was recorded. | Commit the new verdicts. |
 
 ### Speed (Part 11)

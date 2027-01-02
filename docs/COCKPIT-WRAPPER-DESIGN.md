@@ -446,7 +446,8 @@ steer attempts.
 and pre-fills it.
 
 **Try again** (`t`), after a `locked` refusal or a failed start, re-opens the same dialog with
-the same argv. The dialog arms like any other.
+the same argv. The Accept of a program is asked again from its beginning instead, over the
+files as they are then. The dialog arms like any other.
 
 **Plan approval** is unchanged: the plan is a file the user reviews and commits. "Record the
 crate as it is" is not offered (§R2 CHK-3); a guided flow that shows the diff and asks "did you
@@ -848,8 +849,9 @@ about the harness. **One line.** The Next step is one short line: a verb phrase 
 - **Words.** On screen, never: `harness.toml` (say "its build configuration", with the path only
   on the tool's card), `stated`, `held`, `choice d1`, `d1.1`, `d1.2`, a reason tag. The decision's
   files are numbered 1, 2, … on the card and in Accept's picker (`1  src/extra/lzgmini.c`); the
-  set and definer ids stay in the ledger, the reply file and `harness project accept`'s flags,
-  which the dialog's argv still shows. Accept's picker is titled `Accept t-benchmark` and asks
+  set and definer ids stay in the ledger, the reply file and `harness project accept`'s flags;
+  the dialog's argv still shows the set's id, and the file by its path
+  (`--keep d1=src/lib/decode.c`). Accept's picker is titled `Accept t-benchmark` and asks
   `Keep which file for the functions both define?`, the advised item marked `← the model advises
   this one`, none recommended; the highlight starts on the advised file (fix pass, 2026-10-19: nothing is picked until Enter, and a second Enter must not take the other file), and the Accept dialog says each decision in words before its command ("Keeps src/lib/decode.c for the functions both files define (the model advised this file)"). The reason tag becomes words only where the why is missing (an
   older reply): `platform` → "they are the same code for different platforms",
