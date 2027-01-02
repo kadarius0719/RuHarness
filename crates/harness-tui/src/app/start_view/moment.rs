@@ -17,9 +17,10 @@
 //! words. When that gives way to an act by itself, the second begins then.
 
 use super::Screen;
-use crate::app::{Act, Action, App, Selection, SpaceStep};
-use crate::menu::{Hold, Item};
+use crate::app::{Act, App, SpaceStep};
+use crate::menu::{Action, Hold, Item};
 use crate::next::Advice;
+use crate::tree::Selection;
 use std::time::{Duration, Instant};
 
 /// How long Space does nothing.
