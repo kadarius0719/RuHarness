@@ -794,7 +794,8 @@ fn the_project_view_goes_by_the_files_too() {
     std::fs::write(file, "[oracle\n").unwrap();
     let run = crate::menu::Action::RunWith(LZG_TOOL.into());
     assert_eq!(app.choose(&crate::menu::item("", run, None)), Command::None);
-    assert!(matches!(app.mode, Mode::Normal), "{:?}", app.mode);
+    // Too long for the status line: on a card.
+    assert!(matches!(app.mode, Mode::Explain { .. }), "{:?}", app.mode);
     let said = app
         .notice
         .as_ref()

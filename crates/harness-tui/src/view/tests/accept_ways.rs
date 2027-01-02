@@ -322,6 +322,10 @@ impl World {
         if let Mode::Typed(t) = &self.app.mode {
             return t.problem.clone();
         }
+        // Too long for the status line: on a card.
+        if let Mode::Explain { lines, .. } = &self.app.mode {
+            return Some(lines.join(" "));
+        }
         let chain = self.app.start.chain.as_ref().and_then(|c| c.failed.clone());
         matches!(self.app.mode, Mode::Normal)
             .then(|| match chain {
@@ -568,8 +572,9 @@ fn walk(mut w: World, way: Way, change: Change, begun: bool, what: &str) {
         Change::FileBroken => {
             let why = end.expect_err(what);
             assert!(
-                why.contains("the project cannot be read: parse error in")
-                    && why.contains("mend that file, or move it away and accept"),
+                why.to_lowercase()
+                    .contains("the project cannot be read: parse error in")
+                    && why.contains("put that right, then try again"),
                 "{what}: {why}"
             );
         }
@@ -670,31 +675,60 @@ fn a_changed_line_is_shown_over_what_was_typed() {
     assert_eq!(t.input, TYPED);
 }
 
-/// Both ways out that the refusal of a broken file names: the file mended, and
-/// the file moved away and the program accepted anew.
+/// A window of 80 columns as drawn, its words in one line: of each row, what
+/// stands in its widest frame.
+fn drawn(app: &mut App) -> String {
+    let screen = text(&render(app, 80, 24));
+    let widest = |row: &str| {
+        let parts = row.split('│').map(str::trim);
+        parts.max_by_key(|p| p.chars().count()).map(String::from)
+    };
+    let rows: Vec<String> = screen.lines().filter_map(widest).collect();
+    let words = rows.join(" ");
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Accept again over a broken file: at 80 columns the screen names the file and
+/// the way out, and that way works.
 #[test]
-fn a_broken_file_is_mended_or_moved_away() {
-    for mended in [true, false] {
-        let mut w = begin(Way::AcceptAgain, false);
-        let file = tool_dir(&w.dir.0).join("harness.toml");
-        let whole = std::fs::read_to_string(&file).unwrap();
-        Change::FileBroken.made(&mut w);
-        goes_on(&mut w, false, "broken").unwrap_err();
-        match mended {
-            true => std::fs::write(&file, whole).unwrap(),
-            false => std::fs::rename(&file, w.dir.0.join("moved-away")).unwrap(),
-        }
-        w.reads();
-        let row = Selection::Program(LZG_TOOL.into());
-        let items = w.app.project_menu_items_on(&row);
-        let label = match mended {
-            true => "Accept again…",
-            false => "Accept this program",
-        };
-        let it = items.iter().find(|i| i.label == label).expect(label);
-        assert_eq!(it.greyed, None, "{label}");
-        let argv = goes_on(&mut w, false, label).expect(label);
-        assert!(argv.contains(&format!("d1={MINI}")), "{argv:?}");
+fn a_broken_file_names_its_way_out_on_the_screen() {
+    let mut w = begin(Way::AcceptAgain, false);
+    let file = tool_dir(&w.dir.0).join("harness.toml");
+    let whole = std::fs::read_to_string(&file).unwrap();
+    Change::FileBroken.made(&mut w);
+    drawn(&mut w.app);
+    goes_on(&mut w, false, "broken").unwrap_err();
+    let s = drawn(&mut w.app);
+    assert!(s.contains("put that right, then try again"), "{s}");
+    assert!(s.contains("harness.toml: line "), "{s}");
+    std::fs::write(&file, whole).unwrap();
+    press(&mut w.app, KeyCode::Esc);
+    assert_eq!(w.app.mode, Mode::Normal);
+    let argv = goes_on(&mut w, false, "mended").expect("mended");
+    assert!(argv.contains(&format!("d1={MINI}")), "{argv:?}");
+    // The same where the run dialog is opened from the project view.
+    Change::FileBroken.made(&mut w);
+    let run = item("", Action::RunWith(LZG_TOOL.into()), None);
+    assert_eq!(w.app.choose(&run), Command::None);
+    let s = drawn(&mut w.app);
+    assert!(s.contains("put that right, then try again"), "{s}");
+}
+
+/// Every refusal longer than the status line ends on the screen as it is said: a
+/// short one stays in that line, with nothing over the list.
+#[test]
+fn a_refusal_is_on_the_screen_to_its_last_word() {
+    let mut w = begin(Way::AcceptAgain, false);
+    let long = crate::project::ACCEPT_NEEDS_STATED;
+    for (why, card) in [("it is no longer in the map", false), (long, true)] {
+        w.app.mode = Mode::Normal;
+        drawn(&mut w.app);
+        w.app.say_refused("Accept t-lzg", why.into());
+        assert_eq!(matches!(w.app.mode, Mode::Explain { .. }), card, "{why}");
+        let s = drawn(&mut w.app);
+        let end: Vec<&str> = why.split(' ').rev().take(5).collect();
+        let end: Vec<&str> = end.into_iter().rev().collect();
+        assert!(s.contains(&end.join(" ")), "{why}: {s}");
     }
 }
 
