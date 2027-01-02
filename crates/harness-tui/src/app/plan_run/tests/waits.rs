@@ -1046,7 +1046,7 @@ fn a_paused_run_that_cannot_read_waits_for_both() {
     a.plan_run_step(t0 + Duration::from_secs(61 * 60));
     assert_eq!(
         status(&a),
-        "Paused: your Claude subscription's usage limit is reached — the run goes on in 1 h, once \
+        "Paused: Claude Code's usage limit is reached — the run goes on in 1 h, once \
          the project can be read · Esc ends it"
     );
     // The log's live row says both: neither alone lets the run go on.

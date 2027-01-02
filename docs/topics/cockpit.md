@@ -139,9 +139,9 @@ too. While the project cannot be read it waits, and goes on by itself once it
 can. After three pieces in a row whose Rust is kept but could not be judged, the
 end line says why for each: the memory checker stops the test program with the C itself, or runs
 with the C itself did not end, or a run with that Rust did not end for the first time, and for
-these two it names this machine and the setting for the time (`timeout_secs`). The next run leaves those pieces out and goes on with the later ones. At your Claude subscription's usage limit it waits instead, when the limit
-resets within five and a half hours: `Paused: your Claude subscription's usage limit is reached
-— the run goes on at 13:00 · Esc ends it`. Nothing is sent meanwhile; a minute after the reset
+these two it names this machine and the setting for the time (`timeout_secs`). The next run leaves those pieces out and goes on with the later ones. At Claude Code's usage limit it waits instead, when the limit
+resets within five and a half hours: `Paused: Claude Code's usage limit is reached — the run goes
+on at 13:00 · Esc ends it`. Nothing is sent meanwhile; a minute after the reset
 the piece in hand is tried again in a new chat (a try the limit left waiting for its answer is
 resumed), and it is not counted as not moved. Esc during the pause ends the run at once. A limit
 further away, or one whose reset time is not said, ends the run with when it resets and the way

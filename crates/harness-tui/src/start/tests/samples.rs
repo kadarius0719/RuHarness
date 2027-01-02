@@ -296,7 +296,7 @@ pub(super) fn paused() -> Start {
     Start {
         mood: Mood::Asleep,
         note: Some(s(
-            "Paused: your Claude subscription's usage limit is reached — the run goes on at 13:00 · Esc ends it",
+            "Paused: Claude Code's usage limit is reached — the run goes on at 13:00 · Esc ends it",
         )),
         ..running()
     }

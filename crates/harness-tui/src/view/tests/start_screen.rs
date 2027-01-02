@@ -306,13 +306,13 @@ fn the_running_screen_paused() {
     // The fullest of the pause's sentences: it fits in two lines at 80.
     let note = model.note.clone().unwrap();
     assert!(
-        note.starts_with("Paused: your Claude subscription's usage limit is reached"),
+        note.starts_with("Paused: Claude Code's usage limit is reached"),
         "{note}"
     );
     assert!(note.contains("goes on at 13:00 · Esc ends it"), "{note}");
     let s = screen(&mut app, "running, paused");
-    assert!(s.contains("Paused: your Claude subscription's"), "{s}");
-    assert!(s.contains("at 13:00 · Esc ends it"), "{s}");
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(flat.contains(&note), "{s}");
 }
 
 /// The zopfli copy finished and written to its own folder.

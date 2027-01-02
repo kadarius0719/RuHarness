@@ -413,7 +413,7 @@ pub enum Stop {
     Quit,
     /// The person left the tool's screen.
     LeftScreen,
-    /// The Claude subscription's usage limit was reached and its reset is
+    /// Claude Code's usage limit was reached and its reset is
     /// not near ([`PAUSE_NEAR`]): when it resets, in words (`2 days 3 h`),
     /// when the chat said.
     UsageLimit(Option<String>),

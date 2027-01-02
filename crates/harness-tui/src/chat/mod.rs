@@ -426,11 +426,11 @@ pub enum Event {
         error: Option<String>,
         /// It was stopped.
         stopped: bool,
-        /// The error is the person's account's — the Claude subscription's
+        /// The error is the person's account's — Claude Code's
         /// usage limit, not signed in, or credits needed: no next message
         /// does better until the person acts (a plan run stops for it).
         account: bool,
-        /// The account's trouble was the Claude subscription's usage limit,
+        /// The account's trouble was Claude Code's usage limit,
         /// reached: `Some(resets_at)`, the time it resets in seconds since
         /// the epoch when the runtime said it (`Some(None)` when it did
         /// not). `None` for every other end, the account's other troubles
@@ -1788,7 +1788,7 @@ impl Chat {
             } => {
                 // "The plan" on this screen is the migration's plan (the
                 // run's status line says "Running the plan"); the limit is
-                // the person's Claude subscription's, so it is named so —
+                // that of what Claude Code is paid with, so it is named by it —
                 // with when it resets, whenever the runtime says.
                 let when = resets_at.and_then(|at| {
                     let now = std::time::SystemTime::now()
@@ -2083,13 +2083,13 @@ fn last_page(text: &str, key: &str) -> bool {
         && v.get("request_key").and_then(Value::as_str) == Some(key)
 }
 
-/// The chat's warning that the person's Claude subscription is close to
-/// its usage limit. Never "the plan's limit": on this screen the plan is
-/// the migration's.
-const LIMIT_NEAR: &str = "nearing your Claude subscription's usage limit";
+/// The chat's warning that what Claude Code is paid with (a subscription, a
+/// key, a service) is close to its usage limit. Never "the plan's limit": on
+/// this screen the plan is the migration's.
+const LIMIT_NEAR: &str = "nearing Claude Code's usage limit";
 
 /// The same limit, reached: the chat answers no more until it resets.
-pub(crate) const LIMIT_REACHED: &str = "your Claude subscription's usage limit is reached";
+pub(crate) const LIMIT_REACHED: &str = "Claude Code's usage limit is reached";
 
 /// Minutes until a limit resets, in words: "12 min", "3 h", "4 h 57 min",
 /// "2 days 3 h" (a weekly limit is days away, never "4032 min").
@@ -2114,7 +2114,7 @@ fn error_words(error: &str, model_flag: Option<&str>) -> String {
             "unknown model {} (--chat-model)",
             model_flag.unwrap_or("(the default)")
         ),
-        "billing_error" => "your Claude subscription needs credits".to_string(),
+        "billing_error" => "the account Claude Code uses needs credits".to_string(),
         "rate_limit" => LIMIT_REACHED.to_string(),
         other => format!("the runtime reported an error: {other}"),
     }

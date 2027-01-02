@@ -743,10 +743,10 @@ fn a_usage_limit_is_said_as_the_claude_subscriptions() {
     pump_until(&mut c, |c, _| !c.turn);
     let t = text(&mut c);
     for line in [
-        "nearing your Claude subscription's usage limit\n",
-        "nearing your Claude subscription's usage limit — it resets in 3 h 20 min",
-        "your Claude subscription's usage limit is reached (five_hour)",
-        "your Claude subscription's usage limit is reached — it resets in 3 h 20 min",
+        "nearing Claude Code's usage limit\n",
+        "nearing Claude Code's usage limit — it resets in 3 h 20 min",
+        "Claude Code's usage limit is reached (five_hour)",
+        "Claude Code's usage limit is reached — it resets in 3 h 20 min",
     ] {
         assert!(t.contains(line), "{line:?} in:\n{t}");
     }
@@ -755,11 +755,11 @@ fn a_usage_limit_is_said_as_the_claude_subscriptions() {
     assert_eq!(t.matches("nearing").count(), 2, "{t}");
     assert_eq!(
         error_words("rate_limit", None),
-        "your Claude subscription's usage limit is reached"
+        "Claude Code's usage limit is reached"
     );
     assert_eq!(
         error_words("billing_error", None),
-        "your Claude subscription needs credits"
+        "the account Claude Code uses needs credits"
     );
     // A weekly limit is days away: never "4032 min".
     assert_eq!(resets_words(12), "12 min");

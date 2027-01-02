@@ -167,7 +167,7 @@ fn turn_ends_at_limit(a: &mut App, reset: Option<i64>, secs: Option<f64>) {
             gen,
             secs,
             spent: None,
-            error: Some("your Claude subscription's usage limit is reached".into()),
+            error: Some("Claude Code's usage limit is reached".into()),
             stopped: false,
             account: true,
             usage_limit: Some(reset),
@@ -861,7 +861,7 @@ fn each_stop_says_what_happened_and_the_way_out() {
                 turn_ends_at_limit(a, None, None);
                 a.plan_run_step(quiet());
             },
-            "your Claude subscription's usage limit is reached; Space on the tool row starts a \
+            "Claude Code's usage limit is reached; Space on the tool row starts a \
              new run when it resets.",
         ),
         (
@@ -2453,13 +2453,13 @@ fn only_the_accounts_reply_errors_stop_the_run() {
     let tmp = TmpDir::new("plan-reply-error");
     let (mut a, _log) = started("plan-reply-error", &tmp);
     a.plan_run_step(quiet());
-    turn_ends_in(&mut a, "your Claude subscription needs credits", true);
+    turn_ends_in(&mut a, "the account Claude Code uses needs credits", true);
     a.plan_run_step(quiet());
     assert!(a.plan_run.is_none());
     assert_eq!(
         last(&a),
-        "The plan run stopped at u-cache: an error: the chat's reply ended in an error: your \
-         Claude subscription needs credits — read the log (L); then Space on the tool row starts \
+        "The plan run stopped at u-cache: an error: the chat's reply ended in an error: \
+         the account Claude Code uses needs credits — read the log (L); then Space on the tool row starts \
          a new run over what is left. No piece went green."
     );
     let tmp = TmpDir::new("plan-reply-error-2");
@@ -3071,11 +3071,10 @@ fn the_usage_limit_pauses_the_run_and_it_goes_on_after_the_reset() {
     assert!(!a.chat.alive(), "its chat is ended");
     assert_eq!(
         status(&a),
-        "Paused: your Claude subscription's usage limit is reached — the run goes on at 13:00 · \
+        "Paused: Claude Code's usage limit is reached — the run goes on at 13:00 · \
          Esc ends it"
     );
-    let paused =
-        "the plan run paused: your Claude subscription's usage limit is reached — it goes \
+    let paused = "the plan run paused: Claude Code's usage limit is reached — it goes \
                   on at 13:00";
     assert!(logged(&a, paused));
     assert!(transcript(&mut a).contains(paused));
@@ -3090,7 +3089,7 @@ fn the_usage_limit_pauses_the_run_and_it_goes_on_after_the_reset() {
     let wide = status_drawn(&mut a, 200);
     assert!(
         wide.contains(
-            " Paused: your Claude subscription's usage limit is reached — the run goes on at \
+            " Paused: Claude Code's usage limit is reached — the run goes on at \
              13:00 · Esc ends it"
         ),
         "{wide}"
@@ -3176,12 +3175,12 @@ fn a_paused_run_counts_down_and_esc_ends_it_at_once() {
     a.plan_run_step(t0);
     assert_eq!(
         status(&a),
-        "Paused: your Claude subscription's usage limit is reached — the run goes on in 2 h 1 \
+        "Paused: Claude Code's usage limit is reached — the run goes on in 2 h 1 \
          min · Esc ends it"
     );
     assert!(logged(
         &a,
-        "the plan run paused: your Claude subscription's usage limit is reached — it goes on in \
+        "the plan run paused: Claude Code's usage limit is reached — it goes on in \
          2 h 1 min"
     ));
     let face = a.plan_run_face();
@@ -3191,7 +3190,7 @@ fn a_paused_run_counts_down_and_esc_ends_it_at_once() {
     assert_ne!(a.plan_run_face(), face, "a minute later: drawn again");
     assert_eq!(
         status(&a),
-        "Paused: your Claude subscription's usage limit is reached — the run goes on in 1 h · Esc \
+        "Paused: Claude Code's usage limit is reached — the run goes on in 1 h · Esc \
          ends it"
     );
     let narrow = status_drawn(&mut a, 80);
@@ -3279,7 +3278,7 @@ fn a_far_or_unknown_reset_ends_the_run_with_the_words() {
         (
             "plan-limit-far",
             Some(far),
-            "The plan run stopped at u-cache: your Claude subscription's usage limit is reached \
+            "The plan run stopped at u-cache: Claude Code's usage limit is reached \
              — it resets in 3 days 2 h; Space on the tool row starts a new run then. No piece \
              went green.",
             "Space on the tool row starts a new run then. No piece went green.",
@@ -3287,7 +3286,7 @@ fn a_far_or_unknown_reset_ends_the_run_with_the_words() {
         (
             "plan-limit-unknown",
             None,
-            "The plan run stopped at u-cache: your Claude subscription's usage limit is reached; \
+            "The plan run stopped at u-cache: Claude Code's usage limit is reached; \
              Space on the tool row starts a new run when it resets. No piece went green.",
             "Space on the tool row starts a new run when it resets. No piece went green.",
         ),
