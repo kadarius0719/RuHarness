@@ -51,8 +51,9 @@ cockpit opens), Space waits a second: its line is grey, and a Space pressed too
 early is told `One moment: the screen has just changed`. Press it again.
 
 When a step needs you (which program, how the project is built, a header to
-add), the screen says that one thing and Space goes there. `d` shows every
-step (the detail view below); `s` comes back. Every step is still there by
+add), the screen says that one thing and Space goes there. Esc in a box it
+opened means not now: nothing starts by itself until you press Space again. `d`
+shows every step (the detail view below); `s` comes back. Every step is still there by
 hand, in the detail view, with its dialog.
 
 ## Where things are
