@@ -5,6 +5,7 @@
 //! measured run: the control socket, the go-ahead and the bye.
 
 use super::build::Hashed;
+use crate::cache_folder;
 use crate::exec::{self, OTHER, PROGRAM_FIRST};
 use crate::sandbox::HostDirs;
 use harness_core::error::Error;
@@ -377,12 +378,10 @@ pub(crate) fn cache_root(host: &HostDirs, keeper: &Keeper) -> Result<(PathBuf, u
     if let Some(words) = refuse_cache(&root, host, keeper) {
         return Err(Error::Invariant(words));
     }
-    let caches = root
+    let cache = root
         .parent()
-        .and_then(Path::parent)
         .ok_or_else(|| Error::Invariant(format!("{} has no parent", keeper.folder)))?;
-    std::fs::create_dir_all(caches).map_err(|e| Error::io(caches, e))?;
-    private_dir(root.parent().unwrap_or(&root), owner, keeper)?;
+    cache_folder::make(cache, owner)?;
     private_dir(&root, owner, keeper)?;
     let canonical = root.canonicalize().map_err(|e| Error::io(&root, e))?;
     if let Some(words) = refuse_cache(&canonical, host, keeper) {
@@ -458,10 +457,11 @@ pub(crate) enum CacheState {
 }
 
 /// [`CacheState`] for `host`, the compiler found by `find`: [`launcher`]'s
-/// own checks in its order — the refused folders, the private-folder check
-/// on both cache folders (no link, 0700, yours: [`private_dir_check`]), the
-/// compiler, the cache's lock and the version folder's lock (each a regular
-/// file or missing, never a link) — each refusal in its words. Nothing is
+/// own checks in its order — the refused folders, the harness's cache folder
+/// ([`cache_folder::stands`]: one the run would close to others is fine) and
+/// perf's in it (no link, 0700, yours: [`private_dir_check`]), the compiler,
+/// the cache's lock and the version folder's lock (each a regular file or
+/// missing, never a link) — each refusal in its words. Nothing is
 /// built and no folder is made; the one thing written is the version
 /// folder's empty `.lock` when it is missing and that folder exists (made
 /// as the run makes it, then held shared while the hashes are read). A
@@ -486,12 +486,18 @@ pub(crate) fn cache_state(host: &HostDirs, find: fn() -> Result<Compiler, Error>
         Ok(_) => WillBuild,
         Err(e) => CannotUse(e.to_string()),
     };
-    for dir in [root.parent().unwrap_or(root), root.as_path()] {
+    let cache = root.parent().unwrap_or(root);
+    for dir in [cache, root.as_path()] {
         match std::fs::symlink_metadata(dir) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return missing(),
             Err(e) => return CannotUse(Error::io(dir, e).to_string()),
-            Ok(_) => {
-                if let Err(e) = private_dir_check(dir, owner, &PERF) {
+            Ok(seen) => {
+                let usable = if dir == cache {
+                    cache_folder::stands(dir, &seen, owner).map(drop)
+                } else {
+                    private_dir_check(dir, owner, &PERF)
+                };
+                if let Err(e) = usable {
                     return CannotUse(e.to_string());
                 }
             }
@@ -726,6 +732,25 @@ mod cache_state_tests {
             "{refused}"
         );
         std::fs::set_permissions(&host.perf_cache, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // The harness's cache folder above it: one that others can read is as
+        // good as closed (the run closes it, this does not); one that they can
+        // write is refused, in the run's words.
+        let mode = |m| std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(m));
+        mode(0o755).unwrap();
+        assert_eq!(words(cache_state(&host, compiler)), "current");
+        let now = std::fs::metadata(&parent).unwrap().mode() & 0o777;
+        assert_eq!(now, 0o755, "nothing is changed here");
+        mode(0o775).unwrap();
+        let refused = cache_root(&host, &PERF).unwrap_err().to_string();
+        assert!(
+            refused.contains("can be written by others than you (its mode is 775)"),
+            "{refused}"
+        );
+        assert_eq!(words(cache_state(&host, compiler)), refused);
+        mode(0o755).unwrap();
+        cache_root(&host, &PERF).unwrap();
+        let now = std::fs::metadata(&parent).unwrap().mode() & 0o777;
+        assert_eq!(now, 0o700, "the run closes it");
         std::fs::remove_dir_all(&version).unwrap();
         // A link to a private folder: refused too.
         std::fs::remove_dir(&host.perf_cache).unwrap();

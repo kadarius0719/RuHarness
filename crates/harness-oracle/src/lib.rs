@@ -81,6 +81,7 @@ pub mod bench;
 mod boundary;
 mod boundary_run;
 mod build_to;
+mod cache_folder;
 mod capabilities;
 mod checked_build;
 mod clear;

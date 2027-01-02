@@ -19,6 +19,7 @@
 //!   may make a second process there is run by a launcher that ends every
 //!   process of the run with it ([`Runner::test_program`]).
 
+use crate::cache_folder;
 use crate::held::{self, Fence, Held};
 use crate::sandbox;
 use harness_core::error::Error;
@@ -146,12 +147,23 @@ pub(crate) fn work_dir_at(
             dir.display()
         )));
     }
-    make_work_dir(dir)
+    make_work_dir(dir, home)
 }
 
 /// Make `dir` (absolute, from canonical parts) and return it, refusing it
-/// when it, or a folder above it that was made for it, is a link.
-fn make_work_dir(dir: &Path) -> Result<PathBuf, Error> {
+/// when it, or a folder above it that was made for it, is a link. The
+/// harness's cache folder, in which it lies, is made where every other user of
+/// it has it made ([`cache_folder::make`]), for `home`'s owner.
+fn make_work_dir(dir: &Path, home: &Path) -> Result<PathBuf, Error> {
+    use std::os::unix::fs::MetadataExt;
+    let owner = std::fs::metadata(home)
+        .map_err(|e| Error::io(home, e))?
+        .uid();
+    if let Some(cache) = dir.parent() {
+        // A cache folder that is refused is refused to what keeps programs
+        // there, when it is asked for; the work folder has the rules below.
+        let _ = cache_folder::make(cache, owner);
+    }
     std::fs::create_dir_all(dir).map_err(|e| Error::io(dir, e))?;
     let meta = std::fs::symlink_metadata(dir).map_err(|e| Error::io(dir, e))?;
     let canonical = dir.canonicalize().map_err(|e| Error::io(dir, e))?;
@@ -2366,19 +2378,25 @@ mod tests {
         std::fs::create_dir(&real).unwrap();
         let link = tmp.path().join("work");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        let err = make_work_dir(&link).expect_err("a link").to_string();
+        let home = tmp.path();
+        let err = make_work_dir(&link, home).expect_err("a link").to_string();
         assert!(err.contains("is a link or passes through one"), "{err}");
         let through = tmp.path().join("cache-link");
         std::os::unix::fs::symlink(&real, &through).unwrap();
-        let err = make_work_dir(&through.join("ruharness/work"))
+        let err = make_work_dir(&through.join("ruharness/work"), home)
             .expect_err("through a link")
             .to_string();
         assert!(err.contains("is a link or passes through one"), "{err}");
         // A real folder is made, and made again when it is gone.
         let fresh = tmp.path().join("caches/ruharness/work");
-        assert_eq!(make_work_dir(&fresh).unwrap(), fresh);
+        assert_eq!(make_work_dir(&fresh, home).unwrap(), fresh);
+        // What it lies in is the harness's cache folder, private as it is for
+        // everything else that is kept there.
+        let cache = std::fs::metadata(fresh.parent().unwrap()).unwrap();
+        let mode = std::os::unix::fs::MetadataExt::mode(&cache);
+        assert_eq!(mode & 0o777, 0o700);
         std::fs::remove_dir(&fresh).unwrap();
-        assert_eq!(make_work_dir(&fresh).unwrap(), fresh);
+        assert_eq!(make_work_dir(&fresh, home).unwrap(), fresh);
         // Never in a temporary folder.
         let home = Path::new("/Users/u");
         for dir in [

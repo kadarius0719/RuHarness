@@ -31,8 +31,50 @@ impl TempDir {
         ))
     }
 
+    /// A folder of the test's own beside the test binary (so it follows
+    /// `CARGO_TARGET_DIR`), for a home folder: the harness keeps nothing in one
+    /// that lies in a temporary folder. `None`, said on stderr, when the test
+    /// binary itself lies in one.
+    pub(crate) fn a_home(tag: &str) -> Option<TempDir> {
+        let exe = std::env::current_exe().expect("the test binary");
+        let beside = exe.parent().expect("its folder").canonicalize();
+        let beside = beside.expect("canonical");
+        let temporary = ["/private/tmp", "/private/var/folders", "/tmp"];
+        if temporary.iter().any(|t| beside.starts_with(t)) {
+            eprintln!(
+                "skipped: the test binary lies in a temporary folder ({}), where the harness \
+                 refuses a home folder",
+                beside.display()
+            );
+            return None;
+        }
+        let dir = beside.join(format!(
+            "ruharness-oracle-home-{tag}-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).expect("create the home folder");
+        Some(TempDir(harness_core::test_folders::register(dir)))
+    }
+
     pub(crate) fn path(&self) -> &Path {
         &self.0
+    }
+}
+
+impl HostDirs {
+    /// What [`HostDirs::from_env`] gives with `HOME` set to `home`, a test's
+    /// own ([`TempDir::a_home`]), and nothing else set.
+    pub(crate) fn of_a_new_home(home: &Path) -> HostDirs {
+        HostDirs {
+            home: home.to_path_buf(),
+            cargo_home: None,
+            rustup_home: None,
+            tmpdir: None,
+            perf_cache: sandbox::perf_cache_root(home),
+            work: sandbox::work_root(home),
+        }
     }
 }
 

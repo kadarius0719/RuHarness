@@ -1607,6 +1607,114 @@ fn without_its_launcher_no_test_program_is_run() {
     assert!(words.contains("Put that right"), "{words}");
 }
 
+/// What makes the work folder ready in every command, in a home of a test's own:
+/// it comes before the launcher, as in the first command on a new computer.
+fn the_work_folder(host: &HostDirs) -> Result<PathBuf, Error> {
+    exec::work_dir_at(&host.work, &host.home, None)
+}
+
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(path).expect("there");
+    meta.mode() & 0o777
+}
+
+/// In a new home folder the work folder is made first, and the launcher can be
+/// made ready after it: what holds them both is private from the start.
+#[test]
+fn in_a_new_home_the_launcher_is_ready_after_the_work_folder() {
+    let Some(home) = TempDir::a_home("held-new").filter(|_| confined()) else {
+        return;
+    };
+    let host = HostDirs::of_a_new_home(home.path());
+    let cache = host.perf_cache.parent().expect("the cache folder");
+    let work = the_work_folder(&host).expect("the work folder");
+    assert_eq!(work.parent(), Some(cache));
+    let launcher = launcher(&host, What::TestProgram).expect("the launcher");
+    assert!(launcher.program.path.starts_with(&host.perf_cache));
+    assert!(launcher.program.check().is_ok());
+    assert_eq!((mode(cache), mode(&host.perf_cache)), (0o700, 0o700));
+    // And the work folder again, as the next command has it.
+    assert_eq!(the_work_folder(&host).expect("again"), work);
+}
+
+/// A cache folder that an earlier harness left open to be read is closed by
+/// whichever comes first, and the launcher is ready, what was there kept.
+#[test]
+fn a_cache_folder_left_readable_is_closed_and_used() {
+    use std::os::unix::fs::PermissionsExt;
+    for work_first in [true, false] {
+        let Some(home) = TempDir::a_home("held-left").filter(|_| confined()) else {
+            return;
+        };
+        let host = HostDirs::of_a_new_home(home.path());
+        let cache = host.perf_cache.parent().expect("the cache folder");
+        // As it was made before: the work folder and all above it at once.
+        std::fs::create_dir_all(&host.work).expect("folders");
+        std::fs::write(host.work.join("left"), "kept").expect("written");
+        std::fs::set_permissions(cache, std::fs::Permissions::from_mode(0o755)).expect("mode");
+        if work_first {
+            the_work_folder(&host).expect("the work folder");
+            assert_eq!(mode(cache), 0o700);
+        }
+        launcher(&host, What::TestProgram).expect("the launcher");
+        assert_eq!((mode(cache), mode(&host.perf_cache)), (0o700, 0o700));
+        assert!(host.work.join("left").exists());
+    }
+}
+
+/// One that others can write, or a link in its place, is refused to the
+/// launcher, named whole, with what to do; nothing in it is used or changed.
+/// The work folder's own rules are as they were: it may lie in the first, and
+/// not behind the second.
+#[test]
+fn a_cache_folder_others_could_have_changed_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(home) = TempDir::a_home("held-refused").filter(|_| confined()) else {
+        return;
+    };
+    let host = HostDirs::of_a_new_home(home.path());
+    let cache = host.perf_cache.parent().expect("the cache folder");
+    let words = || {
+        let refused = launcher(&host, What::TestProgram).expect_err("refused");
+        refused.to_string()
+    };
+    let begins = format!(
+        "no test program was run, for the small helper that runs test programs cannot be made \
+         ready: {} ",
+        cache.display()
+    );
+    std::fs::create_dir_all(cache).expect("folder");
+    std::fs::set_permissions(cache, std::fs::Permissions::from_mode(0o775)).expect("mode");
+    the_work_folder(&host).expect("as it was");
+    let said = words();
+    let wrong = format!("{begins}can be written by others than you (its mode is 775), ");
+    assert!(said.starts_with(&wrong), "{said}");
+    assert!(
+        said.contains(": remove it, and the harness makes"),
+        "{said}"
+    );
+    assert_eq!(mode(cache), 0o775);
+    assert!(!host.perf_cache.exists());
+
+    let elsewhere = home.path().join("elsewhere");
+    std::fs::rename(cache, &elsewhere).expect("moved");
+    std::fs::set_permissions(&elsewhere, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    std::os::unix::fs::symlink(&elsewhere, cache).expect("link");
+    let work = the_work_folder(&host).expect_err("refused").to_string();
+    assert!(work.contains("is a link or passes through one"), "{work}");
+    let said = words();
+    let wrong = format!("{begins}is a link, ");
+    assert!(said.starts_with(&wrong), "{said}");
+    assert!(said.contains(": remove the link, and"), "{said}");
+    assert_eq!(mode(&elsewhere), 0o755);
+    assert!(!elsewhere.join("perf").exists());
+
+    // What the words say to do is enough.
+    std::fs::remove_file(cache).expect("the link removed");
+    launcher(&host, What::TestProgram).expect("the launcher");
+}
+
 /// A launcher changed after it was built is not run, and is built anew.
 #[test]
 fn a_changed_launcher_is_not_run() {
