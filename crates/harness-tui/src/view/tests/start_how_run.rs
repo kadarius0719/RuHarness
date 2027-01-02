@@ -8,13 +8,16 @@
 //! own tests do. Set `RUHARNESS_SHOW_DRAWINGS=1` to print the drawings.
 
 use super::recheck_here::made_elsewhere;
+use super::start_moment::{at, frame, held_elsewhere, lock, nothing_started, space};
 use super::start_screen::{live, screen, up};
 use super::*;
 use crate::app::asks::tests::press;
 use crate::app::recheck_run::RecheckRun;
+use crate::app::start_view::moment::Refusal;
 use crate::app::tests::{strs, HARNESS};
 use crate::app::typed_ask::{AcceptSeen, Asked, ToolRun, Trial};
 use crate::app::{Act, ProjectState};
+use crate::menu::Hold;
 use crate::spawn::ChildMsg;
 use crate::testutil::TmpDir;
 use std::os::unix::process::ExitStatusExt;
@@ -398,6 +401,17 @@ fn the_answer_is_tried_and_said_here() {
     let note = "Run with -h before its input file, your program printed the same for each of the \
                 three sample files: these runs do not show that it reads its input";
     assert!(flat(&s).contains(note), "{s}");
+    // It came with the accept's end, by no key: an early Space's answer stands
+    // over it, and it is there again after that.
+    assert!(app.start_waits());
+    let t = app.now.max(Instant::now()) + ms(10);
+    let did = space(&mut app, t);
+    assert!(nothing_started(&app, &did), "{did:?}");
+    let s = flat(&frame(&mut app, t + ms(10)));
+    assert!(s.contains("One moment") && !s.contains(note), "{s}");
+    at(&mut app, KeyCode::Char('x'), t + ms(20));
+    let s = flat(&frame(&mut app, t + ms(30)));
+    assert!(!s.contains("One moment") && s.contains(note), "{s}");
     // Said until the next key, and no more.
     press(&mut app, KeyCode::Char('i'));
     press(&mut app, KeyCode::Esc);
@@ -487,12 +501,66 @@ fn a_command_at_work_is_said() {
     press(&mut app, KeyCode::Char(' '));
     assert!(matches!(app.mode, Mode::Normal) && !app.start_chain_on());
     let s = screen(&mut app, "a command at work");
-    assert!(
-        flat(&s).contains("Say how t-zopfli is run: a command is running (one at a time)"),
-        "{s}"
-    );
+    assert!(s.contains("a command is running (one at a time)"), "{s}");
     // It ends, and Space would open the dialog: that is new, and waits.
     app.running = false;
     screen(&mut app, "the command ended");
     assert!(app.start_waits());
+}
+
+/// What would refuse the accept and may be over once the line is typed: Space
+/// opens the box all the same, and Enter says it there, the line kept. With no
+/// `harness` nothing could come of it: Space says that and opens nothing.
+#[test]
+fn what_refuses_the_accept_is_said_at_enter() {
+    let tmp = TmpDir::new("how-run-held");
+    type Comes = fn(&mut App);
+    let later_on: [(Comes, &str); 3] = [
+        (|a| held_elsewhere(a, true), "wait for it to finish"),
+        (
+            |a| {
+                let lock = lock(a);
+                let _ = std::fs::remove_file(&lock);
+                std::fs::create_dir(&lock).unwrap();
+            },
+            "the writer lock could not be read",
+        ),
+        (
+            |a| {
+                let p = a.project.as_mut().unwrap();
+                p.progress.entry(ID.into()).or_default().answer = 1;
+            },
+            "tool t-zopfli has a question open",
+        ),
+    ];
+    for (i, (comes, words)) in later_on.into_iter().enumerate() {
+        let mut app = live(&format!("how-run-held-{i}"), &tmp);
+        mapped(&mut app, None);
+        comes(&mut app);
+        app.refresh_holder();
+        assert_eq!(app.start_refusal(), None, "{words}");
+        press(&mut app, KeyCode::Char(' '));
+        assert!(dialog_open(&app), "{words}: {:?}", app.start.note);
+        later(&mut app, KeyCode::Char('-'));
+        later(&mut app, KeyCode::Char('c'));
+        assert_eq!(later(&mut app, KeyCode::Enter), Command::None, "{words}");
+        let Mode::Typed(t) = &app.mode else {
+            panic!("{words}: {:?}", app.mode)
+        };
+        assert_eq!(t.input, "-c");
+        let said = t.problem.clone().unwrap_or_default();
+        assert!(said.contains(words), "{words}: {said}");
+        // And out of it, as at other times.
+        later(&mut app, KeyCode::Esc);
+        assert!(!screen(&mut app, words).contains(ASKED));
+    }
+    let mut app = live("how-run-no-harness", &tmp);
+    mapped(&mut app, None);
+    app.config.harness = None;
+    let no = Some(Refusal::Held(Hold::NoHarness));
+    assert_eq!(app.start_refusal(), no);
+    press(&mut app, KeyCode::Char(' '));
+    assert!(matches!(app.mode, Mode::Normal) && !app.start_chain_on());
+    let note = app.start.note.clone().unwrap_or_default();
+    assert!(note.contains("no `harness` binary found"), "{note}");
 }

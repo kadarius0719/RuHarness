@@ -442,6 +442,7 @@ impl App {
             rows: vec![Row::Heading(HOW_RUN.into()), Row::Text(line)],
             action: Some("press Space to say how it is run".into()),
             note: None,
+            answer: None,
             keys: keys(&[
                 ("i", "the pieces"),
                 ("d", "every step, by hand"),
@@ -469,7 +470,8 @@ impl App {
     /// An accept of `id` ended well and its trial is known: flags the person
     /// typed are asked about again when they gave the check nothing to
     /// compare; when the program printed the same whatever the file, that is
-    /// said once, under this screen's action (one that opens later drops it).
+    /// said once, under this screen's action (one that opens later drops it). It
+    /// comes with the accept's end, later than the key that started that.
     pub(crate) fn start_trial_seen(&mut self, id: &str) {
         let Some(t) = self.trial(id).filter(|t| t.by_person) else {
             return;
@@ -484,6 +486,7 @@ impl App {
         self.start.not_now.remove(id);
         if same.is_some() {
             self.start.note = same;
+            self.start.came = true;
         }
     }
 

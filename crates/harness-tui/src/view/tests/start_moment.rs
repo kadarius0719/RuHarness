@@ -44,7 +44,7 @@ pub(super) fn frame(app: &mut App, t: Instant) -> String {
 }
 
 /// A key read at `t`, as the loop reads it.
-fn at(app: &mut App, code: KeyCode, t: Instant) -> Command {
+pub(super) fn at(app: &mut App, code: KeyCode, t: Instant) -> Command {
     app.on_event(TermEvent::Key(KeyEvent::from(code)), t, Duration::ZERO)
 }
 

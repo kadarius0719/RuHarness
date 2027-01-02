@@ -65,7 +65,8 @@ const STATES: [State; 8] = [
     // program accepted before, and none of those is offered there.
     // Not on the fixtures of the last list either: their chat is not running,
     // and it is the chat that answers. The finished screen and the tool's have
-    // theirs in the list before.
+    // theirs in the list before. How the program is run is asked with one open
+    // too: Space opens the box all the same.
     State::Question,
     // On every screen. Where the chat has a trouble of its own, Space opens
     // that trouble's dialog while the chat is on, and says the way once it is
@@ -267,7 +268,7 @@ fn what_is_said_of_space_is_what_space_does() {
     let (screens, _kept) = every_screen("agree", &tmp);
     for (does, app) in screens {
         let mut app = match does {
-            "Next" | "Check" => live(app),
+            "Next" | "Check" | "SayRun" => live(app),
             _ => app,
         };
         agrees(&mut app, does, &mut failures, &mut met);
