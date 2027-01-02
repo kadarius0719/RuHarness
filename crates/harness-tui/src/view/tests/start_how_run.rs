@@ -91,6 +91,19 @@ fn main_at(app: &App) -> usize {
 /// The event of a trial by `by` with `flags` (as JSON holds them): three runs
 /// that each ended `ended`, printed `bytes` and said `said`.
 fn event(by: &str, flags: &str, ended: &str, bytes: u64, said: &str, same: bool) -> String {
+    event_of(ID, by, flags, ended, bytes, said, same)
+}
+
+/// [`event`], of the program `id`.
+pub(super) fn event_of(
+    id: &str,
+    by: &str,
+    flags: &str,
+    ended: &str,
+    bytes: u64,
+    said: &str,
+    same: bool,
+) -> String {
     let said = match said {
         "" => String::new(),
         s => format!(r#","stderr_first_line":"{s}""#),
@@ -98,7 +111,7 @@ fn event(by: &str, flags: &str, ended: &str, bytes: u64, said: &str, same: bool)
     let run = format!(r#"{{"sample":"s","ended":"{ended}","stdout_bytes":{bytes}{said}}}"#);
     let same = if same { r#""same_output":true,"# } else { "" };
     format!(
-        r#"{{"k":"whole-program-trial","id":"{ID}","flags":[{flags}],"by":"{by}","tried":true,"runs":[{run},{run},{run}],{same}"on":{},"changed":true}}"#,
+        r#"{{"k":"whole-program-trial","id":"{id}","flags":[{flags}],"by":"{by}","tried":true,"runs":[{run},{run},{run}],{same}"on":{},"changed":true}}"#,
         by == "person"
     )
 }
@@ -113,6 +126,7 @@ fn seen(app: &mut App, event: &str) {
         AcceptSeen {
             argv: argv.iter().map(std::ffi::OsString::from).collect(),
             trial,
+            wrote: ToolRun::read(&app.config.target, ID),
         },
     );
 }
@@ -127,7 +141,12 @@ fn later(app: &mut App, code: KeyCode) -> Command {
 
 /// The dialog of the program is open over the start screen.
 fn dialog_open(app: &App) -> bool {
-    app.start.up && matches!(&app.mode, Mode::Typed(t) if t.asked == Asked::RunWith(ID.into()))
+    dialog_open_of(app, ID)
+}
+
+/// [`dialog_open`], of the program `id`.
+pub(super) fn dialog_open_of(app: &App, id: &str) -> bool {
+    app.start.up && matches!(&app.mode, Mode::Typed(t) if t.asked == Asked::RunWith(id.into()))
 }
 
 /// The person types `flags` and presses Enter; the accept it runs ends well,

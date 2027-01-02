@@ -156,12 +156,16 @@ impl App {
     /// The first read that failed: no note of the start screen goes on
     /// naming Space for anything but reading again. That Esc stopped the
     /// set-up is still said; any other such note was of what Space did until
-    /// now.
+    /// now. What the trial of the person's flags saw goes too: it stands over
+    /// why the project cannot be read.
     pub(crate) fn start_note_unread(&mut self) {
         let note = &mut self.start.note;
         if note.as_deref() == Some(ESC_STOPPED) {
             *note = Some(ESC_STOPPED_UNREAD.into());
-        } else if note.as_deref().is_some_and(|n| n.contains("Space")) {
+        } else if note
+            .as_deref()
+            .is_some_and(|n| n.contains("Space") || n.ends_with(super::steps::NOT_SHOWN))
+        {
             *note = None;
         }
     }

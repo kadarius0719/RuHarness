@@ -6,6 +6,7 @@
 //! time, the latest request winning, so the cockpit keeps answering keys
 //! (`x`, `q`, `Ctrl-C` above all) while a large or slow target is read.
 
+use crate::app::typed_ask::ToolRun;
 use crate::files::{self, TreeWalk};
 use crate::model::Snapshot;
 use crate::preflight;
@@ -37,6 +38,12 @@ pub struct Read {
     pub map: MapState,
     /// Today's map inputs, to tell whether the map is current.
     pub map_now: Option<MapInputs>,
+    /// How the open tool's program is run, from the configuration this read
+    /// loaded; `None` when no tool of a project was named.
+    pub run: Option<ToolRun>,
+    /// The project's map, beside a tool of its; `None` when no tool was named,
+    /// or when the map cannot be read.
+    pub project_map: Option<Option<crate::project::MapView>>,
 }
 
 /// Read the target at `target`: the preflight, then the snapshot, the walk
@@ -121,7 +128,11 @@ pub fn read_tool(target: &Path, tool: Option<&str>) -> Result<Read, String> {
             },
         ),
     };
+    let run = tool.map(|_| ToolRun::of(&ctx.config));
+    let project_map = tool.and_then(|_| crate::project::read_map(target).ok());
     Ok(Read {
+        run,
+        project_map,
         snapshot,
         walk,
         holder,
@@ -173,6 +184,8 @@ impl Read {
             driver_repairs: 3,
             map: MapState::None,
             map_now: None,
+            run: None,
+            project_map: None,
         }
     }
 }

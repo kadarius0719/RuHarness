@@ -8377,6 +8377,7 @@ pub(crate) mod tests {
     /// The start screen when pieces were checked elsewhere:
     /// their check here first.
     mod start_recheck;
+    mod start_run_elsewhere;
     /// The start screen in the cockpit: its states, keys and motion
     /// (2026-12-18).
     mod start_screen;

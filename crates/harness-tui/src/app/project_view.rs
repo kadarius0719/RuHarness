@@ -536,6 +536,26 @@ impl App {
         }
     }
 
+    /// A good read of the open tool landed: how its program is run, and the
+    /// project's map, are what that read found, whoever changed them (a
+    /// command in another terminal too). A map that cannot be read leaves the
+    /// last one. The rest of the project is read on the way back to its view.
+    pub(super) fn project_keeps_up(
+        &mut self,
+        run: Option<super::typed_ask::ToolRun>,
+        map: Option<Option<MapView>>,
+    ) {
+        if let (Some(p), Some(id)) = (self.project.as_mut(), &self.config.tool) {
+            if let Some(run) = run {
+                p.runs.insert(id.clone(), run);
+            }
+            if let Some(map) = map {
+                p.map = Ok(map);
+            }
+        }
+        self.typed_moved();
+    }
+
     fn select_first_project_row(&mut self) {
         if let Some(sel) = self.rows.iter().find_map(|r| r.selection().cloned()) {
             self.selection = sel;

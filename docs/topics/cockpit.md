@@ -34,12 +34,14 @@ check is off because the trial at its accept did not show how it is run. One
 line says what the trial saw, when this session made it, such as `Without
 flags it printed the same for each of the three sample files`. Space opens a
 small dialog: type the flags the program takes before its input file, or leave
-the line empty when it takes only the file, and `Enter` tries them. Flags that
-end in an error or print nothing are asked about once more. `Esc` there goes on
-without an answer until you start the cockpit again. While nobody has said how
-the program is run, a run leaves out the piece that holds `main`, the check of
-the other pieces does not run the whole program on the sample files, and the
-program is not written.
+the line empty when it takes only the file, and `Enter` tries them. The line
+starts with the flags the program has, if any, also when they were given in
+another terminal. Flags that end in an error or print nothing are asked about
+again, as often as that happens. `Esc` there goes on without an answer until
+you start the cockpit again, or until flags you give later end that way. While
+nobody has said how the program is run, a run leaves out the piece that holds
+`main`, the check of the other pieces does not run the whole program on the
+sample files, and the program is not written.
 
 When what Space does changes by itself (a run ends, a check is over, the
 cockpit opens), Space waits a second: its line is grey, and a Space pressed too

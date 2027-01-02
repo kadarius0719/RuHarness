@@ -331,6 +331,9 @@ pub struct AcceptSeen {
     pub argv: Vec<OsString>,
     /// What its trial showed, when its events said.
     pub trial: Option<Trial>,
+    /// The program's configuration as that accept wrote it: once it says
+    /// something else, it was accepted elsewhere since.
+    pub wrote: Option<ToolRun>,
 }
 
 /// How an accepted tool's program is run now, read from its
@@ -352,6 +355,11 @@ impl ToolRun {
     pub fn read(root: &Path, id: &str) -> Option<ToolRun> {
         let path = harness_core::config::tool_dir(root, id).join(harness_core::config::CONFIG_FILE);
         let c = harness_core::config::TargetConfig::load_file(&path, root).ok()?;
+        Some(ToolRun::of(&c))
+    }
+
+    /// What the configuration `c` says of it.
+    pub fn of(c: &harness_core::config::TargetConfig) -> ToolRun {
         let flags = c.oracle.get("whole_program").map(|w| {
             w.get("args")
                 .and_then(toml::Value::as_array)
@@ -363,15 +371,15 @@ impl ToolRun {
                 })
                 .unwrap_or_default()
         });
-        let picks = match c.target.form {
-            harness_core::config::Form::FileList(f) => f.picks,
+        let picks = match &c.target.form {
+            harness_core::config::Form::FileList(f) => f.picks.clone(),
             harness_core::config::Form::Folder(_) => Vec::new(),
         };
-        Some(ToolRun {
+        ToolRun {
             flags,
-            run_name: c.target.name,
+            run_name: c.target.name.clone(),
             picks,
-        })
+        }
     }
 }
 
@@ -439,9 +447,20 @@ pub struct Typed {
     pub input: String,
     /// Why the last Enter did not run, in the dialog's words.
     pub problem: Option<String>,
-    /// When it opened.
+    /// When it opened, or last changed by itself.
     pub opened: Instant,
+    /// The flags its line opened with, as they stood then.
+    from: Option<Vec<String>>,
 }
+
+/// The line that holds `flags`.
+fn line_of(flags: Option<&Vec<String>>) -> String {
+    flags.map(|f| f.join(" ")).unwrap_or_default()
+}
+
+/// What the run dialog says when how the program is run was changed under it.
+pub const MOVED: &str = "How it is run was changed elsewhere while this was open. Look again, \
+                         then press Enter.";
 
 /// The words a dialog draws: its title, its lines above the field, what
 /// goes under the field (the hint, or the refusal), and its keys.
@@ -505,10 +524,49 @@ impl App {
             ));
             return Command::None;
         }
+        // What it says and what its line starts with is what the program's file
+        // holds now: another terminal may have accepted it since the last read.
+        self.read_run_again(id);
         // The Next step behind it still names it while it is open; closed
         // with nothing changed, the Next step after the set-up moves on.
         self.open_typed(Asked::RunWith(id.to_string()));
         Command::None
+    }
+
+    /// Read how tool `id`'s program is run again, now; one that cannot be read
+    /// leaves what is known.
+    fn read_run_again(&mut self, id: &str) {
+        let run = ToolRun::read(&self.config.target, id);
+        if let (Some(p), Some(run)) = (self.project.as_mut(), run) {
+            p.runs.insert(id.to_string(), run);
+        }
+    }
+
+    /// The run dialog goes by what is known now. When how its program is run
+    /// changed under it, it says so and its quiet time starts again; a line the
+    /// person has not touched takes the new flags. Whether it did.
+    pub(super) fn typed_moved(&mut self) -> bool {
+        let Mode::Typed(t) = &self.mode else {
+            return false;
+        };
+        let Asked::RunWith(id) = &t.asked else {
+            return false;
+        };
+        let flags = self.tool_run(id).and_then(|r| r.flags);
+        let at = self.now.max(t.opened);
+        let Mode::Typed(t) = &mut self.mode else {
+            return false;
+        };
+        if flags == t.from {
+            return false;
+        }
+        if t.input == line_of(t.from.as_ref()) {
+            t.input = line_of(flags.as_ref());
+        }
+        t.from = flags;
+        t.problem = Some(MOVED.into());
+        t.opened = at;
+        true
     }
 
     /// How tool `id`'s program is run now, as last read.
@@ -605,17 +663,16 @@ impl App {
     /// statement is the dialog's own shape, the program's flags when its
     /// whole-program check is on.
     pub(super) fn open_typed(&mut self, asked: Asked) {
-        let input = match &asked {
+        let from = match &asked {
             Asked::Build => self.simple_build_flags(),
             Asked::RunWith(id) => self.tool_run(id).and_then(|r| r.flags),
-        }
-        .map(|flags| flags.join(" "))
-        .unwrap_or_default();
+        };
         self.mode = Mode::Typed(Box::new(Typed {
             asked,
-            input,
+            input: line_of(from.as_ref()),
             problem: None,
             opened: self.now,
+            from,
         }));
     }
 
@@ -695,6 +752,16 @@ impl App {
                 self.mode = Mode::Typed(Box::new(t));
             }
             KeyCode::Enter => {
+                // Never over flags it did not show: its program may have been
+                // accepted in another terminal while it was open.
+                if let Asked::RunWith(id) = &t.asked {
+                    self.read_run_again(id);
+                }
+                self.mode = Mode::Typed(Box::new(t.clone()));
+                if self.typed_moved() {
+                    return Command::None;
+                }
+                self.mode = Mode::Normal;
                 let pending = match &t.asked {
                     Asked::Build => self.build_pending(&t.input),
                     Asked::RunWith(id) => self.run_with_pending(id, &t.input),
@@ -747,8 +814,8 @@ impl App {
 
     /// Accept `id` again with `--run-with=<words>`: as the accept this
     /// session ran (its picks and run name: `project accept`'s own "accept
-    /// it again"), else with the picks and run name its configuration
-    /// records.
+    /// it again") while the configuration is still what that wrote, else with
+    /// the picks and run name its configuration records.
     pub(super) fn run_with_pending(&self, id: &str, input: &str) -> Result<Pending, String> {
         if let Some(why) = run_with_problem(input) {
             return Err(why);
@@ -756,7 +823,8 @@ impl App {
         let with = format!("--run-with={}", accept::flag_words(input).join(" "));
         let label = format!("Accept {id}");
         let unit = Some(id.to_string());
-        if let Some(a) = self.trials.get(id) {
+        let run = self.tool_run(id);
+        if let Some(a) = self.trials.get(id).filter(|a| a.wrote == run) {
             let mut argv = without_run_with(&a.argv);
             argv.push(with.into());
             return Ok(Pending {
@@ -764,7 +832,6 @@ impl App {
                 ..self.project_pending(Act::ProjectAccept, label, unit, Vec::new())?
             });
         }
-        let run = self.tool_run(id);
         let keeps = self.keeps_of(id, run.as_ref());
         let mut words = project::argv(
             project::Act::Accept,

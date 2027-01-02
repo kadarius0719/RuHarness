@@ -67,6 +67,13 @@ impl App {
         // The read after a step failed: what comes next is not known, so the
         // set-up ends there and says so.
         if self.unread().is_some() {
+            // Accepted again with its plan made: no step is known to be left,
+            // so on the start screen why it cannot be read is all there is to
+            // say, and nothing stands over it.
+            if self.start.up && step == Setup::Scan && !self.snapshot.units.is_empty() {
+                self.setup = None;
+                return Command::None;
+            }
             self.setup_unread();
             return Command::None;
         }

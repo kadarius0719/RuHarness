@@ -23,6 +23,9 @@ const HOW_RUN: &str = "One thing to say: how your program is run";
 /// kept on disk.
 const HOW_RUN_OFF: &str = "Its whole-program check is off until you say how it is run";
 
+/// What the note on a program that printed the same for each sample ends in.
+pub(super) const NOT_SHOWN: &str = "these runs do not show that it reads its input";
+
 /// The keys while the begin chain works; no Esc once it was pressed (`stop`).
 fn chain_keys(stop: bool) -> Vec<(String, String)> {
     let all = [
@@ -461,7 +464,11 @@ impl App {
     /// view the same key says nothing about this screen.
     pub(crate) fn start_run_not_now(&mut self, id: &str) {
         if self.start.up {
-            self.start.not_now.insert(id.to_string());
+            // One that showed how it is run already (said in another terminal)
+            // left nothing unanswered.
+            if self.run_with_off(id) {
+                self.start.not_now.insert(id.to_string());
+            }
             // It waited only for this dialog's Enter.
             self.start.chain = None;
         }
@@ -479,12 +486,13 @@ impl App {
         let same = t.same_as_typed().then(|| {
             format!(
                 "Run with {}, your program printed the same for each of the three sample files: \
-                 these runs do not show that it reads its input",
+                 {NOT_SHOWN}",
                 run_words(&t.flags)
             )
         });
         self.start.not_now.remove(id);
-        if same.is_some() {
+        // Why the project cannot be read comes first.
+        if same.is_some() && self.unread().is_none() {
             self.start.note = same;
             self.start.came = true;
         }

@@ -2215,6 +2215,7 @@ impl App {
         self.walk = read.walk;
         self.holder = read.holder;
         self.holder_error = None;
+        self.project_keeps_up(read.run, read.project_map);
         self.migrate_model = read.migrate_model;
         self.migrate_turns = read.migrate_turns;
         self.driver_repairs = read.driver_repairs;
@@ -3235,8 +3236,9 @@ impl App {
                 .and_then(|line| typed_ask::Trial::from_event(id, line));
             let argv = run.pending.argv.clone();
             let ending = self.accept_ending(id, trial.as_ref());
+            let wrote = typed_ask::ToolRun::read(&self.config.target, id);
             self.trials
-                .insert(id.clone(), typed_ask::AcceptSeen { argv, trial });
+                .insert(id.clone(), typed_ask::AcceptSeen { argv, trial, wrote });
             self.start_trial_seen(id);
             if let (Some(end), Some(last)) = (ending, self.last.as_mut()) {
                 if let Some(head) = last.strip_suffix("; c for details") {
@@ -3246,8 +3248,8 @@ impl App {
         }
         if let (Some(id), Some(p)) = (&accepted, self.project.as_mut()) {
             p.just_accepted = Some(id.clone());
-            // How it is run now, as that accept wrote it (a tool's screen
-            // reads the project again only on the way back).
+            // How it is run now, as that accept wrote it: before the read that
+            // follows, which may fail.
             match typed_ask::ToolRun::read(&self.config.target, id) {
                 Some(r) => p.runs.insert(id.clone(), r),
                 None => p.runs.remove(id),
