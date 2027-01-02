@@ -75,6 +75,7 @@ pub(super) fn begin() -> Start {
         ],
         action: Some(s("press Space to begin")),
         note: None,
+        answer: None,
         keys: keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")]),
         frame: SHINE_FRAMES,
         motion: true,
@@ -163,6 +164,7 @@ pub(super) fn before() -> Start {
         ],
         action: Some(s("press Space to start the run")),
         note: None,
+        answer: None,
         keys: keys(&[
             ("i", "the pieces"),
             ("d", "every step, by hand"),
@@ -199,6 +201,7 @@ pub(super) fn running() -> Start {
         ],
         action: None,
         note: Some(s("checking it against your C…")),
+        answer: None,
         keys: keys(&[
             ("Esc", "stop after this step"),
             ("d", "watch every step"),
@@ -252,6 +255,7 @@ pub(super) fn done() -> Start {
         ],
         action: None,
         note: None,
+        answer: None,
         keys: keys(&[
             ("d", "every piece and its checks"),
             ("?", "help"),

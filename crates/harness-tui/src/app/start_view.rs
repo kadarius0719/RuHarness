@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 pub mod chain;
 pub mod moment;
+pub mod notes;
 pub mod recheck;
 mod steps;
 
@@ -603,51 +604,30 @@ impl App {
     pub fn start_model(&self, now: Instant) -> Start {
         let frame = self.start_frame(now);
         let screen = self.start_screen();
-        let busy = screen.is_busy();
-        let asked = self.start_asked(&screen);
-        let mut out = match screen {
+        let mut out = match &screen {
             Screen::Running => self.start_running(now),
             Screen::End => self.start_end(),
-            Screen::Before(plan) => self.start_before(&plan),
-            Screen::NeedsYou(plan) => self.start_needs_you(&plan),
+            Screen::Before(plan) => self.start_before(plan),
+            Screen::NeedsYou(plan) => self.start_needs_you(plan),
             Screen::Begin => self.start_begin(),
             Screen::Chain => self.start_chain_model(now),
             Screen::Stopped => self.start_stopped(),
-            Screen::GoOn(next) => self.start_go_on(&next),
-            Screen::Which(ids) => self.start_which(&ids),
-            Screen::HowBuilt(next) => self.start_how_built(&next),
-            Screen::OneThing(next) => self.start_one_thing(&next),
+            Screen::GoOn(next) => self.start_go_on(next),
+            Screen::Which(ids) => self.start_which(ids),
+            Screen::HowBuilt(next) => self.start_how_built(next),
+            Screen::OneThing(next) => self.start_one_thing(next),
             Screen::Tool(next) => self.start_tool(next.as_ref()),
-            Screen::Recheck(due) => self.start_recheck(&due),
-            Screen::Rechecking => self.start_rechecking(now),
+            Screen::Recheck(due) => self.start_recheck(due),
+            Screen::Rechecking => self.start_rechecking(),
         };
-        // A note of the screen's own (a refusal, where Esc stopped), else
-        // that a Space came too early, else what Space says of what is going,
-        // else why the project cannot be read, else how the re-check this
-        // screen started ended. The first three answer the key just pressed.
-        // A running step's note is no answer, unless it says what Esc did.
-        if out.note.is_none() {
-            out.note = self
-                .start
-                .note
-                .clone()
-                .or_else(|| self.start_early_words())
-                .or_else(|| asked.map(s));
-            out.said = out.note.is_some();
+        // The one place that fills the row under the action.
+        if let Some((by, words)) = self.start_note(&screen, now) {
+            out.note = Some(words);
+            out.said = by.answers();
         }
-        if out.note.is_none() {
-            out.note = self
-                .start_recheck_unread()
-                .or_else(|| self.unread_line().filter(|_| !busy))
-                .or_else(|| self.start_recheck_line());
-        }
+        out.answer = self.start_early_words();
         if self.unread().is_some() {
-            self.start_say_unread(&mut out, busy);
-        }
-        // A request of the chat's is answered in the chat pane: said here
-        // with the way to it, as the status row says it outside the chat.
-        if let Some(r) = self.asks.shown() {
-            out.note = Some(format!("The chat asks: {} — d shows it", r.words));
+            self.start_say_unread(&mut out, screen.is_busy());
         }
         out.waits = out.action.is_some() && self.start_waits();
         out.frame = frame;
@@ -820,22 +800,6 @@ impl App {
                 ));
             }
         }
-        let ends = self.run_ends() && !stops && !peek.paused;
-        // The note: the pause line, else what the activity line says.
-        // Paused: the fullest of the pause's sentences that fits in two
-        // lines of the window.
-        let note = if peek.paused {
-            let w = self.start_width();
-            peek.pause_lines
-                .iter()
-                .find(|l| start::note_fits(l, w, 2))
-                .or(peek.pause_lines.last())
-                .cloned()
-        } else if ends {
-            Some("stopping after this step".to_string())
-        } else {
-            self.start_activity(now)
-        };
         let counts = Counts::of(&cells);
         Start {
             name: self.start_name(),
@@ -853,7 +817,8 @@ impl App {
             cells_line: counts.line(),
             rows,
             action: None,
-            note,
+            note: None,
+            answer: None,
             keys: keys(
                 &[
                     (
@@ -871,8 +836,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
-            // What Esc did; a step's own words answer no key.
-            said: ends,
+            said: false,
         }
     }
 
@@ -962,6 +926,7 @@ impl App {
             rows,
             action,
             note: None,
+            answer: None,
             keys: keys(&[
                 ("d", "every piece and its checks"),
                 ("?", "help"),
@@ -1151,6 +1116,7 @@ impl App {
             rows,
             action,
             note: None,
+            answer: None,
             keys: keys(&[
                 ("i", "the pieces"),
                 ("d", "every step, by hand"),
@@ -1289,6 +1255,7 @@ impl App {
             rows,
             action: first.map(|id| format!("press Space to open {id}")),
             note: None,
+            answer: None,
             keys: keys(&[
                 ("i", "the pieces"),
                 ("d", "every step, by hand"),
@@ -1344,6 +1311,7 @@ impl App {
             rows,
             action: Some(BEGIN_ACTION.into()),
             note: None,
+            answer: None,
             keys: keys(&[("d", "every step, by hand"), ("?", "help"), ("q", "quit")]),
             frame: 0,
             motion: true,

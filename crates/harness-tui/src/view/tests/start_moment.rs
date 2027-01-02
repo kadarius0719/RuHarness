@@ -15,11 +15,13 @@ use super::start_recheck::readme_shape;
 use super::start_screen::{live, up};
 use super::unread::{lands, unread};
 use super::*;
-use crate::app::asks::tests::press;
+use crate::app::asks::tests::{ask, press};
 use crate::app::asks::HandOff;
 use crate::app::recheck_run::RecheckRun;
 use crate::app::start_view::chain::Failed;
 use crate::app::start_view::moment::{Refusal, MOMENT};
+use crate::app::start_view::notes::NoteBy;
+use crate::app::start_view::recheck::Rechecked;
 use crate::app::Hit;
 use crate::chat::Trouble;
 use crate::files::UnitState;
@@ -403,6 +405,145 @@ fn no_refusal_waits_and_each_gives_its_words() {
     }
 }
 
+/// An app in which `by` has something to say under the action once the function
+/// was called, and whether that can come while an early Space's answer stands.
+/// A new one that wants the row has to be given its case here.
+fn said_by(by: NoteBy, tag: &str, tmp: &TmpDir) -> (App, fn(&mut App), bool) {
+    fn ended(app: &mut App, unread: bool) {
+        app.start.recheck = Some(Rechecked {
+            line: Some("1 piece checked on this computer".into()),
+            unread,
+            ..Rechecked::default()
+        });
+    }
+    fn fails(app: &mut App) {
+        unread(app);
+    }
+    // The run's step in hand: a check of its first piece.
+    fn works(app: &mut App) {
+        let id = app.plan_run.as_ref().unwrap().pieces[0].clone();
+        let step = app.act_argv(Act::Verify, Some(&id), None, None).unwrap();
+        app.on_spawned(&step);
+    }
+    let mut app = live(tag, tmp);
+    let runs = |mut app: App| {
+        let t = app.now + ms(10_000);
+        frame(&mut app, t);
+        frame(&mut app, t + MOMENT);
+        space(&mut app, t + MOMENT + ms(10));
+        assert!(app.plan_run.is_some(), "{:?}", app.start.note);
+        app
+    };
+    match by {
+        NoteBy::Chat => (
+            app,
+            |app| {
+                let unit = serde_json::json!({"unit": "u-hash"});
+                ask(app, "r1", "harness_gen_driver", unit);
+            },
+            true,
+        ),
+        NoteBy::Pause => (runs(app), |app| app.plan_run_pause_for_test("13:00"), false),
+        NoteBy::Stopping => (
+            runs(app),
+            |app| {
+                works(app);
+                let t = app.now + ms(10);
+                at(app, KeyCode::Esc, t);
+            },
+            false,
+        ),
+        NoteBy::Step => (runs(app), works, false),
+        NoteBy::Told => (
+            app,
+            |app| app.start.note = Some("the set-up was stopped".into()),
+            true,
+        ),
+        NoteBy::Going => (
+            runs(app),
+            |app| {
+                let t = app.now + ms(10);
+                space(app, t);
+            },
+            false,
+        ),
+        NoteBy::EndedUnread => {
+            ended(&mut app, true);
+            (app, fails, false)
+        }
+        NoteBy::Unread => (app, fails, false),
+        NoteBy::Ended => (app, |app| ended(app, false), true),
+    }
+}
+
+/// The words of a screen, one space between them.
+fn flat(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What an early Space is told cannot be hidden. Each thing that is said under
+/// the action: the answer is what the row shows, whether the other was there
+/// before the Space or came after it; with the next key it is the other's again.
+/// On a screen of something at work Space has no act, so no answer can be there;
+/// the drawing would show it first all the same.
+#[test]
+fn nothing_hides_what_an_early_space_is_told() {
+    const ANSWER: &str = "One moment: the screen has just changed. Press Space again";
+    let tmp = TmpDir::new("moment-notes");
+    for (n, by) in NoteBy::all().enumerate() {
+        for after in [false, true] {
+            let tag = format!("note-{n}-{after}");
+            let (mut app, says, can_come_after) = said_by(by, &tag, &tmp);
+            if after && !can_come_after {
+                continue;
+            }
+            let t = app.now + ms(10_000);
+            if !after {
+                says(&mut app);
+                let t = t.max(app.now);
+                frame(&mut app, t);
+                assert_eq!(app.start_note_by(t), Some(by));
+            }
+            let t = t.max(app.now) + ms(10);
+            let words = app.start_model(t).note;
+            if app.start_does().is_none() {
+                // At work: the drawing alone.
+                let mut model = app.start_model(t);
+                assert_eq!(model.answer, None, "{by:?}");
+                model.answer = Some(ANSWER.into());
+                let mut buf = Buffer::empty(Rect::new(0, 0, 80, 24));
+                crate::start::draw(&model, buf.area, &mut buf);
+                let s = flat(&text(&buf));
+                let words = words.expect("its words");
+                assert!(s.contains(ANSWER) && !s.contains(&words), "{by:?}: {s}");
+                continue;
+            }
+            frame(&mut app, t);
+            assert!(app.start_waits(), "{by:?}");
+            let did = space(&mut app, t + ms(100));
+            assert!(nothing_started(&app, &did), "{by:?}: {did:?}");
+            // The key took away what the last one was told.
+            if after || by == NoteBy::Told {
+                says(&mut app);
+            }
+            let s = frame(&mut app, t + ms(110));
+            assert_eq!(app.start_note_by(t), Some(by), "after {after}");
+            let words = flat(&app.start_model(t).note.expect("its words"));
+            let under = s.lines().skip_while(|l| !l.contains('▶')).nth(1);
+            let under = under.unwrap_or_default().trim().to_string();
+            assert!(under.starts_with(ANSWER), "{by:?}: {under}\n{s}");
+            assert!(!flat(&s).contains(&words), "{by:?}:\n{s}");
+            at(&mut app, KeyCode::Char('x'), t + ms(200));
+            if by == NoteBy::Told {
+                says(&mut app);
+            }
+            let s = frame(&mut app, t + ms(210));
+            assert!(!s.contains("One moment"), "{by:?}:\n{s}");
+            assert!(flat(&s).contains(&words), "{by:?}: {words}\n{s}");
+        }
+    }
+}
+
 /// On the finished screen and the tool's, Space opens a dialog and the person's
 /// `y` starts a command: nothing waits by it, Space says that the command runs,
 /// and once it is over the second begins.
@@ -716,8 +857,8 @@ fn the_words_go_with_the_next_key_and_with_what_they_named() {
     let tmp = TmpDir::new("moment-words");
     let mut app = live("moment-words", &tmp);
     let early = |app: &App| {
-        let note = app.start_model(app.now).note;
-        note.is_some_and(|n| n.starts_with("One moment"))
+        let answer = app.start_model(app.now).answer;
+        answer.is_some_and(|n| n.starts_with("One moment"))
     };
     let t = app.now + ms(10_000);
     frame(&mut app, t);
@@ -729,6 +870,16 @@ fn the_words_go_with_the_next_key_and_with_what_they_named() {
     assert!(early(&app));
     app.running = true;
     assert!(!early(&app), "what it named is not what Space does now");
+    // Nor does it come back when Space does that again.
+    frame(&mut app, t + ms(400));
+    app.running = false;
+    frame(&mut app, t + ms(410));
+    assert!(app.start_waits() && !early(&app));
+    // A click anywhere takes it away too.
+    space(&mut app, t + ms(500));
+    assert!(early(&app));
+    event(&mut app, LEFT, (0, 0), t + ms(600));
+    assert!(!early(&app));
 }
 
 /// While it waits the line has the muted colour of a dialog's button that

@@ -14,7 +14,6 @@ use crate::dialog::Choice;
 use crate::files::{Cause, UnitState};
 use crate::menu::{self, Action};
 use crate::start::{Mood, Row, Start, State, StationState};
-use std::time::Instant;
 
 /// A re-check Space on the start screen started, and how it ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -220,6 +219,7 @@ impl App {
             rows,
             action: Some(format!("press Space to check {}", it_them(n))),
             note: None,
+            answer: None,
             keys: keys(&[
                 ("i", "the pieces"),
                 ("d", "every step, by hand"),
@@ -234,7 +234,7 @@ impl App {
     }
 
     /// The re-check on: which piece, the last one's outcome, Esc.
-    pub(super) fn start_rechecking(&self, now: Instant) -> Start {
+    pub(super) fn start_rechecking(&self) -> Start {
         let Some(run) = self.recheck_run.as_ref() else {
             return self.start_recheck(&[]);
         };
@@ -270,13 +270,6 @@ impl App {
             };
             rows.push(fact("Last", words, state));
         }
-        let note = if stops {
-            None
-        } else if run.stopping() {
-            Some("stopping after this piece".to_string())
-        } else {
-            self.start_activity(now)
-        };
         Start {
             name: self.start_name(),
             under: "to Rust".into(),
@@ -287,7 +280,8 @@ impl App {
             cells_line,
             rows,
             action: None,
-            note,
+            note: None,
+            answer: None,
             keys: keys(
                 &[
                     (
@@ -305,7 +299,7 @@ impl App {
             frame: 0,
             motion: true,
             waits: false,
-            said: run.stopping() && !stops,
+            said: false,
         }
     }
 

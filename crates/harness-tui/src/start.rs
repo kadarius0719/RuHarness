@@ -72,6 +72,9 @@ pub struct Start {
     pub action: Option<String>,
     /// One muted line under the action.
     pub note: Option<String>,
+    /// What a Space that came too early is told: drawn in the note's place,
+    /// whatever the note is.
+    pub answer: Option<String>,
     /// The bottom line: a key, what it does.
     pub keys: Vec<(String, String)>,
     /// The animation's frame; the caller counts it up on a timer.
@@ -912,7 +915,8 @@ fn body(rows: &[Row], x: u16, w: u16) -> Vec<Line> {
 }
 
 /// The action (`▶  press Space to begin`, centred, pulsing; muted while it
-/// waits) and the note under it (muted, centred, wrapped).
+/// waits) and the answer to an early Space or else the note under it (muted,
+/// centred, wrapped).
 fn action(s: &Start, w: u16, f: u32) -> Vec<Line> {
     let mut out = Vec::new();
     if let Some(a) = &s.action {
@@ -923,8 +927,8 @@ fn action(s: &Start, w: u16, f: u32) -> Vec<Line> {
         };
         out.push(Line::new(keep::MUST).at(centre(&text, w), text, look));
     }
-    if let Some(n) = &s.note {
-        let keep = match s.said {
+    if let Some(n) = s.answer.as_ref().or(s.note.as_ref()) {
+        let keep = match s.said || s.answer.is_some() {
             true => keep::CELLS_LINE,
             false => keep::NOTE,
         };
