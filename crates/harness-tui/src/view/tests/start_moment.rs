@@ -18,6 +18,7 @@ use super::*;
 use crate::app::asks::tests::{ask, press};
 use crate::app::asks::HandOff;
 use crate::app::recheck_run::RecheckRun;
+use crate::app::setup::Setup;
 use crate::app::start_view::chain::Failed;
 use crate::app::start_view::moment::{Refusal, MOMENT};
 use crate::app::start_view::notes::NoteBy;
@@ -34,7 +35,7 @@ use crate::theme::{style, Role};
 const TO_RUN: &str = "to go on with the run";
 
 /// A frame at `t`, and the loop's look after it, no input waiting.
-fn frame(app: &mut App, t: Instant) -> String {
+pub(super) fn frame(app: &mut App, t: Instant) -> String {
     app.set_frame_clock(t);
     let screen = text(&render(app, 80, 24));
     app.arm(t, false);
@@ -46,16 +47,17 @@ fn at(app: &mut App, code: KeyCode, t: Instant) -> Command {
     app.on_event(TermEvent::Key(KeyEvent::from(code)), t, Duration::ZERO)
 }
 
-fn space(app: &mut App, t: Instant) -> Command {
+pub(super) fn space(app: &mut App, t: Instant) -> Command {
     at(app, KeyCode::Char(' '), t)
 }
 
 /// What Space did: nothing at all, or the start of something.
-fn nothing_started(app: &App, did: &Command) -> bool {
+pub(super) fn nothing_started(app: &App, did: &Command) -> bool {
     *did == Command::None
         && app.start.up
         && app.plan_run.is_none()
         && app.recheck_run.is_none()
+        && app.setup.is_none()
         && !app.start_chain_on()
         && matches!(app.mode, Mode::Normal)
 }
@@ -214,13 +216,13 @@ fn it_waits_when_a_command_that_refused_it_ends() {
 }
 
 /// The writer lock's file of `app`'s project.
-fn lock(app: &App) -> std::path::PathBuf {
-    harness_core::ledger::Ledger::new(&app.config.target).lock_path()
+pub(super) fn lock(app: &App) -> std::path::PathBuf {
+    app.config.ledger().lock_path()
 }
 
 /// The writer lock of `app`'s project held by a command in another terminal
 /// (this test's own process), or free again.
-fn held_elsewhere(app: &App, held: bool) {
+pub(super) fn held_elsewhere(app: &App, held: bool) {
     let holder = serde_json::json!({
         "pid": std::process::id(), "command": "scan", "started": "2026-12-27T00:00:00Z"
     });
@@ -233,7 +235,7 @@ fn held_elsewhere(app: &App, held: bool) {
 
 /// A finished program, its check on real inputs to run again: written to its
 /// folder (the finished screen), or not (the tool's).
-fn to_check(tag: &str, is_written: bool) -> App {
+pub(super) fn to_check(tag: &str, is_written: bool) -> App {
     let (_, change) = ASKS_AGAIN[0];
     let base = match is_written {
         true => super::start_screen::written(tag),
@@ -248,9 +250,40 @@ fn to_check(tag: &str, is_written: bool) -> App {
     up(app)
 }
 
+/// "Which program?" of a project that has only libraries, two of them: the
+/// first steps take neither by themselves, so Space opens the Accept box, and
+/// no file is asked for first.
+pub(super) fn two_libraries(tag: &str) -> (TmpDir, App) {
+    let (tmp, root) = super::project::project(tag);
+    let mut v: serde_json::Value = serde_json::from_str(&map_text("stated", false)).unwrap();
+    for none in ["programs", "programs_not_compiled", "closures"] {
+        v[none] = serde_json::json!([]);
+    }
+    v["libraries"] = serde_json::json!([
+        {"id": "l-checksum", "files": ["src/checksum.c"], "needs_from_outside": []},
+        {"id": "l-decode", "files": ["src/decode.c"], "needs_from_outside": []}
+    ]);
+    write_map(&root, &serde_json::to_string_pretty(&v).unwrap());
+    (tmp, up(super::project::cockpit(&root)))
+}
+
 /// An app whose Space does something, what comes by itself and refuses it, the
 /// same gone again, and the words Space then gets.
 type Refused = (App, fn(&mut App), fn(&mut App), &'static str);
+
+/// The chat answers a question on the first piece of `app`.
+pub(super) fn question_open(app: &mut App) {
+    let unit = app.snapshot.units[0].unit.id.clone();
+    let asked = HandOff {
+        key: "0badf00d".into(),
+        gen: app.chat.gen,
+        act: format!("Migrate {unit}"),
+        turn: Some(1),
+        unit,
+    };
+    app.asks.table.insert("a-0000000000c1".into(), asked);
+    app.chat.turn = true;
+}
 
 /// One of `refusal`. A new way to refuse Space has to be given its case here.
 fn refused_by(refusal: Refusal, tag: &str, tmp: &TmpDir) -> Refused {
@@ -322,18 +355,7 @@ fn refused_by(refusal: Refusal, tag: &str, tmp: &TmpDir) -> Refused {
         ),
         Refusal::Question => (
             live(tag, tmp),
-            |app| {
-                let unit = app.snapshot.units[0].unit.id.clone();
-                let asked = HandOff {
-                    key: "0badf00d".into(),
-                    gen: app.chat.gen,
-                    act: format!("Migrate {unit}"),
-                    turn: Some(1),
-                    unit,
-                };
-                app.asks.table.insert("a-0000000000c1".into(), asked);
-                app.chat.turn = true;
-            },
+            question_open,
             |app| {
                 app.asks.table.clear();
                 app.chat.turn = false;
@@ -355,19 +377,29 @@ fn refused_by(refusal: Refusal, tag: &str, tmp: &TmpDir) -> Refused {
 }
 
 /// The record of a clean check on real inputs made here.
-fn agreeing(app: &App) -> crate::inputs::InputsRead {
+pub(super) fn agreeing(app: &App) -> crate::inputs::InputsRead {
     super::inputs::with_report(app, |_| {}).snapshot.inputs
 }
 
 /// The second belongs to an act, never to a refusal. Each way Space is refused
 /// on the start screen: when it comes by itself nothing waits, and Space gets
 /// the refusal's own words; when it goes and an act is there again, by itself,
-/// the second begins.
+/// the second begins. Then the screen where the same program is taken or not by
+/// whether a file has to be chosen first: "which program?" with libraries only.
 #[test]
 fn no_refusal_waits_and_each_gives_its_words() {
     let tmp = TmpDir::new("moment-refusals");
-    for (n, refusal) in Refusal::all().enumerate() {
-        let (mut app, comes, goes, words) = refused_by(refusal, &format!("refusal-{n}"), &tmp);
+    let (_tmp, libraries) = two_libraries("refusal-libraries");
+    let of_each = (Refusal::all().enumerate())
+        .map(|(n, refusal)| (refusal, refused_by(refusal, &format!("refusal-{n}"), &tmp)));
+    let box_needs_harness: Refused = (
+        libraries,
+        |app| app.config.harness = None,
+        |app| app.config.harness = Some("/bin/sh".into()),
+        "no `harness` binary found",
+    );
+    let more = (Refusal::Held(Hold::NoHarness), box_needs_harness);
+    for (refusal, (mut app, comes, goes, words)) in of_each.chain([more]) {
         let mut t = app.now + ms(10_000);
         frame(&mut app, t);
         t += MOMENT;
@@ -392,13 +424,10 @@ fn no_refusal_waits_and_each_gives_its_words() {
             }
         }
         let did = space(&mut app, t + ms(100));
+        let at_work = refusal == Refusal::AtWork;
         assert_eq!(did, Command::None, "{refusal:?}");
-        // From the tool's screen it is said in the detail view.
-        let said = match app.start.up {
-            true => app.start_model(t).note,
-            false => app.notice.as_ref().map(|n| n.text.clone()),
-        };
-        let said = said.unwrap_or_default();
+        assert!(at_work || nothing_started(&app, &did), "{refusal:?}");
+        let said = app.start_model(t).note.unwrap_or_default();
         assert!(said.contains(words), "{refusal:?}: {said}");
         let s = frame(&mut app, t + ms(110));
         assert!(!s.contains("One moment"), "{refusal:?}:\n{s}");
@@ -454,11 +483,8 @@ fn said_by(by: NoteBy, tag: &str, tmp: &TmpDir) -> (App, fn(&mut App), bool) {
             false,
         ),
         NoteBy::Step => (runs(app), works, false),
-        NoteBy::Told => (
-            app,
-            |app| app.start.note = Some("the set-up was stopped".into()),
-            true,
-        ),
+        // One that comes by itself.
+        NoteBy::Told => (app, tool_cannot_be_opened, true),
         NoteBy::Going => (
             runs(app),
             |app| {
@@ -474,6 +500,12 @@ fn said_by(by: NoteBy, tag: &str, tmp: &TmpDir) -> (App, fn(&mut App), bool) {
         NoteBy::Unread => (app, fails, false),
         NoteBy::Ended => (app, |app| ended(app, false), true),
     }
+}
+
+/// The set-up's tool could not be opened: what is said comes by itself.
+fn tool_cannot_be_opened(app: &mut App) {
+    app.setup = Some(Setup::Scan);
+    app.tool_not_opened("t-lzg", "its settings file has a mistake");
 }
 
 /// The words of a screen, one space between them.
@@ -522,8 +554,7 @@ fn nothing_hides_what_an_early_space_is_told() {
             assert!(app.start_waits(), "{by:?}");
             let did = space(&mut app, t + ms(100));
             assert!(nothing_started(&app, &did), "{by:?}: {did:?}");
-            // The key took away what the last one was told.
-            if after || by == NoteBy::Told {
+            if after {
                 says(&mut app);
             }
             let s = frame(&mut app, t + ms(110));
@@ -534,13 +565,74 @@ fn nothing_hides_what_an_early_space_is_told() {
             assert!(under.starts_with(ANSWER), "{by:?}: {under}\n{s}");
             assert!(!flat(&s).contains(&words), "{by:?}:\n{s}");
             at(&mut app, KeyCode::Char('x'), t + ms(200));
-            if by == NoteBy::Told {
-                says(&mut app);
-            }
             let s = frame(&mut app, t + ms(210));
             assert!(!s.contains("One moment"), "{by:?}:\n{s}");
             assert!(flat(&s).contains(&words), "{by:?}: {words}\n{s}");
         }
+    }
+}
+
+/// An early Space takes away what an earlier key was told, as any key does, and
+/// not what came by itself: that is there again once its own answer ends, by a
+/// key or because Space now does something else, and goes with the key after it.
+/// The same by a key and by a click.
+#[test]
+fn an_early_space_takes_only_what_answered_an_earlier_key() {
+    const CAME: &str = "The set-up stopped: t-lzg cannot be opened";
+    let tmp = TmpDir::new("moment-came");
+    for click in [false, true] {
+        let tag = format!("moment-came-{click}");
+        let early = |app: &mut App, t: Instant| {
+            let did = if click {
+                let to = spot(app, &Hit::Next);
+                event(app, LEFT, to, t);
+                event(app, UP, to, t + ms(20))
+            } else {
+                space(app, t)
+            };
+            assert!(nothing_started(app, &did), "click {click}: {did:?}");
+            let s = frame(app, t + ms(30));
+            assert!(s.contains("One moment"), "click {click}:\n{s}");
+            s
+        };
+        let note = |app: &App| app.start_model(app.now).note;
+        // What a Space was told while a command ran; it ends.
+        let mut app = live(&format!("{tag}-key"), &tmp);
+        app.running = true;
+        let t = app.now + ms(10_000);
+        frame(&mut app, t);
+        space(&mut app, t + ms(10));
+        assert!(note(&app).is_some(), "click {click}");
+        app.running = false;
+        frame(&mut app, t + ms(20));
+        early(&mut app, t + ms(100));
+        assert_eq!(note(&app), None, "click {click}");
+        at(&mut app, KeyCode::Char('x'), t + ms(200));
+        assert_eq!(note(&app), None, "click {click}");
+        // What came by itself: two early Spaces, then another key.
+        let mut app = live(&format!("{tag}-itself"), &tmp);
+        let t = app.now + ms(10_000);
+        frame(&mut app, t);
+        tool_cannot_be_opened(&mut app);
+        for n in [100, 200] {
+            let s = early(&mut app, t + ms(n));
+            assert!(!s.contains(CAME), "under the answer:\n{s}");
+        }
+        at(&mut app, KeyCode::Char('x'), t + ms(300));
+        let s = frame(&mut app, t + ms(310));
+        assert!(!s.contains("One moment") && s.contains(CAME), "{s}");
+        at(&mut app, KeyCode::Char('x'), t + ms(400));
+        assert_eq!(note(&app), None, "click {click}");
+        // The answer ends by itself: Space now does something else.
+        tool_cannot_be_opened(&mut app);
+        app.running = true;
+        frame(&mut app, t + ms(500));
+        app.running = false;
+        frame(&mut app, t + ms(510));
+        early(&mut app, t + ms(600));
+        app.running = true;
+        let s = frame(&mut app, t + ms(700));
+        assert!(!s.contains("One moment") && s.contains(CAME), "{s}");
     }
 }
 
@@ -644,51 +736,52 @@ fn nothing_waits_after_the_persons_own_key() {
     assert!(app.plan_run.is_some(), "{:?}", app.start.note);
 }
 
-/// Every screen with an action, by what Space does on it: an early Space is
-/// answered in words that say what the next one does, as the bottom line says
-/// it; where that line is the cockpit's Next step, by that name.
-#[test]
-fn every_screen_answers_an_early_space_in_words() {
-    use super::project::{cockpit, guessed_map, header_map, project};
+/// A project not read yet, or read with the map `map` writes, its start screen
+/// up.
+pub(super) fn on(tag: &str, map: &dyn Fn(&std::path::Path)) -> (TmpDir, App) {
+    let (tmp, root) = super::project::project(tag);
+    map(&root);
+    (tmp, up(super::project::cockpit(&root)))
+}
+
+/// Every screen with an action, one for each thing Space does on it, by its name
+/// ([`App::start_does`]); and the folders they stand in, to be kept.
+pub(super) fn every_screen(what: &str, tmp: &TmpDir) -> (Vec<(&'static str, App)>, [TmpDir; 6]) {
+    use super::project::{guessed_map, header_map};
     use super::start_chain::stated;
-    let tmp = TmpDir::new("moment-every");
-    let on = |tag: &str, map: &dyn Fn(&std::path::Path)| {
-        let (tmp, root) = project(tag);
-        map(&root);
-        (tmp, up(cockpit(&root)))
-    };
-    let units = |tag: &str, change: &dyn Fn(&mut UnitState)| {
-        let mut app = live(tag, &tmp);
+    let tag = |screen: &str| format!("{what}-{screen}");
+    let units = |screen: &str, change: &dyn Fn(&mut UnitState)| {
+        let mut app = live(&tag(screen), tmp);
         for u in &mut app.files.units {
             change(&mut u.state);
         }
         app
     };
-    let (_a, begin) = on("every-begin", &|_| {});
-    let (_b, mut log) = on("every-log", &|_| {});
+    let (a, begin) = on(&tag("begin"), &|_| {});
+    let (b, mut log) = on(&tag("log"), &|_| {});
     log.start_chain_begin(true, None);
     log.start.chain.as_mut().unwrap().failed = Some(Failed {
         at: "reading your C",
         station: 1,
         words: "it failed".into(),
     });
-    let (_c, go_on) = on("every-go-on", &|root| stated(root, false));
-    let (_d, take) = on("every-take", &|root| stated(root, true));
-    let (_e, say) = on("every-say", &guessed_map);
-    let (_f, see) = on("every-see", &|root| write_map(root, &header_map("", "")));
-    let mut fix = chat_idle("every-fix");
+    let (c, go_on) = on(&tag("go-on"), &|root| stated(root, false));
+    let (d, take) = on(&tag("take"), &|root| stated(root, true));
+    let (e, say) = on(&tag("say"), &guessed_map);
+    let (f, see) = on(&tag("see"), &|root| write_map(root, &header_map("", "")));
+    let mut fix = chat_idle(&tag("fix"));
     fix.chat.problem = problem(Trouble::NotSignedIn);
-    let mut read = live("every-read", &tmp);
-    let _mistake = unread(&mut read);
+    let mut read = live(&tag("read"), tmp);
+    unread(&mut read);
     // Finished, and written or not: the check on real inputs is to run again.
-    let end = to_check("every-end", true);
-    let tool = to_check("every-tool", false);
+    let end = to_check(&tag("end"), true);
+    let tool = to_check(&tag("tool"), false);
     let first = |s: &mut UnitState| {
         if s.in_rust() {
             *s = UnitState::NoTestProgram;
         }
     };
-    let screens = [
+    let screens = vec![
         ("Begin", begin),
         ("Log", log),
         ("GoOn", go_on),
@@ -699,11 +792,21 @@ fn every_screen_answers_an_early_space_in_words() {
         ("Read", read),
         ("Next", end),
         ("Next", tool),
-        ("Start", units("every-start", &first)),
-        ("GoOnWithRun", live("every-run", &tmp)),
-        ("Open", units("every-open", &|s| *s = UnitState::Failing)),
-        ("Check", readme_shape("every-check")),
+        ("Start", units("start", &first)),
+        ("GoOnWithRun", live(&tag("run"), tmp)),
+        ("Open", units("open", &|s| *s = UnitState::Failing)),
+        ("Check", readme_shape(&tag("check"))),
     ];
+    (screens, [a, b, c, d, e, f])
+}
+
+/// On every screen with an action an early Space is answered in words that say
+/// what the next one does, as the bottom line says it; where that line is the
+/// cockpit's Next step, by that name.
+#[test]
+fn every_screen_answers_an_early_space_in_words() {
+    let tmp = TmpDir::new("moment-every");
+    let (screens, _kept) = every_screen("every", &tmp);
     let mut seen = Vec::new();
     for (does, mut app) in screens {
         assert_eq!(app.start_does().as_deref(), Some(does));
@@ -751,8 +854,8 @@ fn what_comes_after_the_key_still_waits() {
     assert!(app.start_waits());
 }
 
-/// A click that is refused at once leaves what it says: nothing waits, as
-/// after the key.
+/// A Space, or a click, that is refused begins nothing and is told why: nothing
+/// waits, and the screen is the one it was.
 #[test]
 fn nothing_waits_after_a_space_or_a_click_that_is_refused_at_once() {
     for click in [false, true] {
@@ -769,8 +872,12 @@ fn nothing_waits_after_a_space_or_a_click_that_is_refused_at_once() {
         } else {
             space(&mut app, t + ms(20));
         }
-        pass(&mut app, t + ms(30));
-        assert_eq!(app.start_does().as_deref(), Some("Log"), "click {click}");
+        assert_eq!(pass(&mut app, t + ms(30)), Command::None);
+        assert!(nothing_started(&app, &Command::None), "click {click}");
+        let held = Some(Refusal::Held(Hold::NoHarness));
+        assert_eq!(app.start_refusal(), held, "click {click}");
+        let note = app.start_model(t).note.unwrap_or_default();
+        assert!(note.contains("no `harness` binary found"), "{note}");
         assert!(!app.start_waits(), "click {click}");
     }
 }
