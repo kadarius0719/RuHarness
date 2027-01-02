@@ -96,11 +96,7 @@ impl<'a, 'p> Now<'a, 'p> {
         lookup: &'a deps::Lookup<'p>,
         unit: &Unit,
     ) -> Result<Now<'a, 'p>, Error> {
-        let (unit_source, driver) = match attempts::current_binding_in(ctx, lookup, facts, unit) {
-            Ok(binding) => binding,
-            Err(e) if e.is_not_found() => (UNREADABLE_DIGEST.into(), UNREADABLE_DIGEST.into()),
-            Err(e) => return Err(e),
-        };
+        let (unit_source, driver) = attempts::binding_as_read(ctx, lookup, facts, unit)?;
         Ok(Now {
             unit_source,
             driver,

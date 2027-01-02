@@ -480,6 +480,63 @@ pub fn waiting_of(
     waiting
 }
 
+/// Which tries of a tool's pieces wait, by [`waiting_of`], for a reader that
+/// did not read the tool whole: each piece is held to the C and the test
+/// program of today, as the tool's own reading holds it. What that takes is
+/// read once, and only when a piece has a try in progress.
+pub struct Waits<'p> {
+    root: &'p Path,
+    tool: &'p str,
+    ledger: Ledger,
+    lookup: crate::deps::Lookup<'p>,
+    /// The tool as it is today: `None` with no facts, when no reading of it
+    /// holds a piece; `Err` is why it cannot be read.
+    today: std::cell::OnceCell<Result<Option<(crate::TargetContext, crate::Facts)>, String>>,
+}
+
+impl<'p> Waits<'p> {
+    /// Of accepted tool `tool` of the project at `root`, whose plan is `plan`.
+    pub fn new(root: &'p Path, tool: &'p str, plan: &'p crate::Plan) -> Waits<'p> {
+        Waits {
+            root,
+            tool,
+            ledger: Ledger::at(root, &crate::config::tool_dir(root, tool)),
+            lookup: crate::deps::Lookup::new(plan),
+            today: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// The tries of `unit` that wait, from its records of both stages. `Err`
+    /// is why the tool cannot be read.
+    pub fn of(
+        &self,
+        unit: &crate::Unit,
+        attempts: &[AttemptRecord],
+        driver: &[AttemptRecord],
+    ) -> Result<Vec<WaitingTry>, String> {
+        let mut records = attempts.iter().chain(driver);
+        if !records.any(|r| r.outcome == "in-progress") {
+            return Ok(Vec::new());
+        }
+        let today = self.today.get_or_init(|| {
+            let ctx = crate::TargetContext::open(self.root, Some(self.tool))
+                .map_err(|e| e.to_string())?;
+            match crate::Facts::load(&self.ledger.facts_path()) {
+                Ok(facts) => Ok(Some((ctx, facts))),
+                Err(e) if e.is_not_found() => Ok(None),
+                Err(e) => Err(e.to_string()),
+            }
+        });
+        let Some((ctx, facts)) = today.as_ref().map_err(String::clone)? else {
+            return Ok(Vec::new());
+        };
+        let (c_now, driver_now) =
+            attempts::binding_as_read(ctx, &self.lookup, facts, unit).map_err(|e| e.to_string())?;
+        let now = (c_now.as_str(), driver_now.as_str());
+        Ok(waiting_of(&self.ledger, attempts, driver, now))
+    }
+}
+
 /// Why no command goes on with the kept answer of `record`, a try at the
 /// Rust of a piece whose test program is `driver_now` (its digest): one that
 /// began from an earlier try is asked for over that try, which must have been

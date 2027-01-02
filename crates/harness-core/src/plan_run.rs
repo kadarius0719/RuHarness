@@ -14,7 +14,7 @@ use crate::ledger::Ledger;
 use crate::plan::{Plan, Unit};
 use crate::ruled_out::First;
 use crate::status::VerdictState;
-use crate::test_program::{TestProgramState, UNREADABLE_DIGEST};
+use crate::test_program::TestProgramState;
 use crate::{deps, grants, program, status, Facts, TargetContext};
 
 /// The step a piece needs next.
@@ -733,11 +733,7 @@ fn now_of(
     }
     let driver_records = attempts::load_unit_driver_attempts(ledger, id)?;
     let finished = |rs: &[AttemptRecord]| rs.iter().any(|a| a.outcome != "in-progress");
-    let (unit_source, driver) = match attempts::current_binding_in(ctx, lookup, facts, unit) {
-        Ok(binding) => binding,
-        Err(e) if e.is_not_found() => (UNREADABLE_DIGEST.into(), UNREADABLE_DIGEST.into()),
-        Err(e) => return Err(e),
-    };
+    let (unit_source, driver) = attempts::binding_as_read(ctx, lookup, facts, unit)?;
     let test_program = if start.is_some() {
         TestProgramState::None
     } else {

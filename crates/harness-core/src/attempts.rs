@@ -797,6 +797,22 @@ pub fn current_binding_in(
     binding_with_source(ctx, unit, unit_source)
 }
 
+/// [`current_binding_in`] as every reading of a piece takes it: a file of it
+/// that is gone reads as [`crate::test_program::UNREADABLE_DIGEST`], and binds
+/// nothing.
+pub fn binding_as_read(
+    ctx: &crate::TargetContext,
+    lookup: &crate::deps::Lookup<'_>,
+    facts: &crate::Facts,
+    unit: &crate::Unit,
+) -> Result<(String, String), Error> {
+    let gone = crate::test_program::UNREADABLE_DIGEST;
+    match current_binding_in(ctx, lookup, facts, unit) {
+        Err(e) if e.is_not_found() => Ok((gone.into(), gone.into())),
+        read => read,
+    }
+}
+
 /// [`current_binding`] once its `unit_source` is hashed: the driver's half.
 fn binding_with_source(
     ctx: &crate::TargetContext,
