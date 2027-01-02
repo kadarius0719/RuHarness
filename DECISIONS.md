@@ -171,6 +171,8 @@ Every entry below, oldest first, one line each: the date, the title as its headi
 - 2026-12-27 — **The person's three answers: the licence texts are in, the tests' empty folders are gone, and a run shall stop before the program is written** — `LICENSE-MIT` and `LICENSE-APACHE` are on `main` (`c8b20068`), the copyright line says `The RuHarness authors` until the person names one; 4,618,149 folders that held no file went from the temporary folder with `rmdir` (263,479 entries of the tool's tests), and 2,785 entries with 538 MiB are left for a list; decided, not built: `harness run` and the cockpit's run of the plan stop before the program is written when the check on real inputs compared nothing or the project's own tests have a finding, and offer to write it anyway.
 - 2026-12-27 — **Pages for a newcomer, the person's two ideas, and the cockpit work cut into five newcomer rounds** — six pages, words only, on `main` as `3c2a5f88`: what you need, your own program from its folder to the first piece, will my program fit, when the cockpit asks first, what one run has cost, what the tool can and cannot do yet; two fresh readers, the first with a no for five sentences; the person's ideas of an editor plugin and of improving the Rust after the move, with a direction in `docs/IDEAS.md` and nothing built; five newcomer rounds, `n1` to `n5`, and the order told to the person; one download for a rehearsal asked for and not answered.
 - 2026-12-27 — **A line that stays on the screen follows its state, and a run stops before the program is written while a check speaks against it (gate `q66`)** — two rounds: a notice, a card, a menu's reason or a dialog that says the chat is answering is gone or says what is so by the next frame; and by one rule for `harness run` and the cockpit's run the finished program is not written while the check on real inputs compared nothing or the project's own tests have a finding made on this computer (exit 10, why, and the ways on), with `harness export` and the cockpit's own write as the person's way to write it all the same, then `Done, but …`; five reviewers of the code, two of them with a no, and one way round the rule closed before the gate; the session's page sentences untrue in five readings running, and its rule on the temporary folder that made 36 tests fail; the gate clean in one run; the whole proof on zstd as before, which does not show the stop; known and not mended.
+- 2027-01-01 — **A rehearsal on bzip2 found two walls before any model is asked; four new rounds; a round that has its yes is gated alone** — the person's yes to the download; a fresh agent followed the newcomer pages with the build of gate `q66` as far as no model is needed, to a plan of 6 pieces; bzip2 cannot be finished as the tool stood (24 functions whose names are written inside a macro, two files of tables in no piece) and nothing says so before a model is paid for; rounds `n6` to `n9`, where `n2` to `n7` stand, and a first try of `n6` and `n7`; on a new home folder the first `harness doctor` fails, and round `n10` for it, written and not on `main`; on battery a test run took more than three times as long; what fourteen noes in one day taught.
+- 2027-01-01 — **Before a run, the start screen says what is so, and Space does what the screen says it will (gate `q67`)** — no "signed in" before a chat has checked it; three troubles with Claude Code told apart, each one Space from its dialog; a row on what a run does; for one second after the screen changed by itself Space does nothing and is told so, never where it is refused; Space asks one function what it would do and obeys it, and one test holds the two together on the screens it lists; two notes of `harness doctor` name the page with the ways; four readings, three noes, and structure in place of cases after the second; the gate clean in one run; the whole proof on zstd as before, which shows nothing of this change; four page commits after it; known and not mended.
 
 ## 2026-09-17 — M0 kickoff: research spike (§15)
 
@@ -13355,3 +13357,282 @@ logs of the pre-builds and trial reads under `target/gates/`; the briefs and thi
 folder; the worktree and branch of the writer of these records (`agent-a96339a9e6117f3a9`, `q66-records`).
 
 **Revisit when** a real program first ends a run held back, or the small round on the late replaced piece lands.
+
+## 2027-01-01 — A rehearsal on bzip2 found two walls before any model is asked; four new rounds; a round that has its yes is gated alone
+
+**Seen.** The person came back, said that the Mac was on mains power again, asked how close the tool is, and said yes to
+the one download the session had asked for three times ("Waiting on the person" in the entry "Pages for a newcomer …" of
+2026-12-27): bzip2 1.0.8 from sourceware.org, 810,029 bytes. The session's answer to "how close": about a week of work to
+a first version for a few patient friends, if nothing big turns up; not close to "anyone from a public link"; no outsider
+has run it.
+
+**On battery a test run took more than three times as long.** The builder of round `n1` ran the cockpit's library tests
+while the Mac was on battery: 907 s, against 262 s before. On mains a timing run of the session's did 1,069 of the 1,167
+tests in 252 s, the old pace. The rule since: before every long run (a gate, a proof, a builder's whole test run)
+`pmset -g batt` is read, and it must say `AC Power`.
+
+**The rehearsal, the half that asks no model.** A fresh Opus agent, 18:37 to 18:50, with the build of gate `q66`, on two
+copies of the download. It fixed nothing, asked no model and deleted nothing; the session let this one agent read the
+download folder. It followed the pages a newcomer reads and typed what each command's last line named next: `doctor`,
+`demo` (23 s), `project map`, `project accept`, `scan`, `plan`, `run --list`, `state status`, `allow`, `detect`; then the
+cockpit, at 30 by 100 and 24 by 80. That carried it to a plan of 6 pieces. What it found was seen on the screen or in a
+log, except where it says "by reading":
+- **Wall one: bzip2 cannot be finished as the tool stood, and nothing says so before a model is paid for.** `bzlib.c`
+  writes the head of each public function with a macro around the name (`int BZ_API(BZ2_bzCompressInit) (…)`). The scan
+  read none of these 24 functions. `scan` said `the compiler made 24 functions the scan did not find`; `plan` said that
+  nothing was left out and listed the piece among those that can move; `run --list`, `state status` and the start screen
+  promised it. By reading: `gen-driver` and `migrate` refuse such a piece before any question. So that piece cannot move,
+  and the piece that holds `main` waits for it.
+- **Wall two** (the session confirmed it after the agent). Two files hold only tables of numbers, `crctable.c` and
+  `randtable.c`. They belonged to no piece, and every piece's test program needs them to link, so `gen-driver` refused the
+  first piece too.
+- How the program is run had to be found by trying. As accepted, without flags, the check on real inputs was off (`Can't
+  create output file … Operation not permitted`: the confinement forbids writing beside the input); with `-c` it was on.
+- The Makefile's `-D_FILE_OFFSET_BITS=64` is named by no line of the tool. The whole `CFLAGS`, given as they are, are
+  refused in clear words.
+- The piece that holds `main` needs two yeses, for it reads the environment and handles signals. Its row, card and menu in
+  the cockpit say only "moves last".
+- After the cockpit was closed and opened again, the start screen showed "read your C" as not done beside "5 pieces to
+  move". `run --list` named a model nobody had chosen. That a flag had changed was said only by `state status` and by the
+  cockpit's detail view.
+
+Nothing of this half shows that a model's test program passes, or that any piece moves.
+
+**Decided: four new rounds,** each with a list first, a fresh builder and fresh reviewers:
+- `n6`: a function whose name is written inside a macro is read, when the program's own `#define`s show that the macro
+  hands the name on unchanged.
+- `n7`: a file that holds only tables goes with a piece that needs it, and a test program for that piece must notice wrong
+  numbers planted in the table.
+- `n8` (a design of the session's, not begun): a refusal is said before a run, in the run's list, the status, the start
+  screen and the project view; no end line offers a retry that can only be refused.
+- `n9` (not begun). A reviewer of `n6` found it; it is older than `n6` and on `main` today. Where a head without a body
+  runs into the next function (a declaration with no semicolon before a definition), the bugs that the tool plants in the
+  second function's body carry the first function's name. If the first is private, the second is never asked about by the
+  rule that of every function with planted bugs one must be caught. The builder of `n6` later listed more of the kind, by
+  reading: a macro call before the real name (the bugs carry the macro's name); a statement misread as a definition; a
+  plain function written in two `#if` branches; two functions on one line; and bugs in a private function carry its short
+  name, so one caught in a private function of one file counts for a public function of the same name in another. Whether
+  any file of the zstd trial or of bzip2 has one of these shapes was not measured: that is the round's first step.
+
+**Decided: the order of the gates.** Gate `q67` is round `n1` alone (the next entry). Round `n2` (one thing to say: how your
+program is run) was to go with it, and had three noes from fresh reviewers by then. A round that has its yes does not wait
+for one that keeps getting noes. Next is `q68`: `n10` (below) first, for it is small and every newcomer needs it, with
+those of `n2`, `n6` and `n7` that have their yes by then; then `n3`, `n4` and `n5`; then `n8` and `n9`.
+
+**Where the rounds stand that are not on `main`** (none of these is):
+- `n2`: four fresh readings, four noes, each for a value or a way in by which the cockpit acted on something older than the
+  files on disk: a remembered copy of the program's flags; a remembered question count, and a file named by its number in
+  the map; a confirm box, a menu row, a count of the cockpit's own. After the third the session ordered structure: one
+  function that alone can start an accept, which reads the files, then decides, then makes the command from paths; and one
+  test that walks every way in against every change another terminal can make. The fourth reader found that one door sound
+  and said no for two small things. A fifth, narrow reader said no for one: a refusal's way out was cut off at the
+  window's width, in the project view's one status line; a long refusal now opens whole on the card. All of this is
+  written, and what was written since the third reading is not compiled.
+- `n6`: four fresh readings, four noes, all in the check that plants bugs: two readings of the same C, made at different
+  times, could disagree about a function's name, and its bugs could then go unguarded with nothing said. After the fourth
+  the session changed the design: a planted bug takes its function's name from what the scan recorded at that place, and
+  the `#define`s are not read a second time. A fifth reader found that design right, and said no for one narrow silent
+  pass that was left (one name under two different macros, one in each `#if` branch). Its cure is written. Neither the new
+  design nor the cure is compiled.
+- `n7`: one no (the table's numbers thinned out the main draw of planted bugs), mended and shown, then two yeses. Written;
+  its last changes are not compiled.
+- `n3`, `n4`, `n5`: written on an older base, nothing compiled.
+
+**A first try of `n6` and `n7`, with no model.** The session made it with a build of the two rounds' first stage, on a fresh
+copy of bzip2 and on a scratch copy of the zstd trial, never on the trial itself. On bzip2 the scan read the 24 names, the
+plan gave both table files to the piece that needs them, and `gen-driver` posed its question for two pieces where it had
+refused. On the zstd copy the facts, the plan and the status came out byte for byte as before. Both rounds changed after
+that, so the try is to be made again with their final build. It shows nothing about a model's answer.
+
+**Found the same evening: on a new home folder the first `harness doctor` fails.** After gate `q67` the session tried to draw
+the README's picture of the start screen again. The picture maker gives the cockpit a new home folder of its own, and there
+the cockpit's first step stopped: `Check this computer — Refused: exit 1`. The session then ran `harness doctor` once with
+`HOME` set to a second new, empty folder of its own, `~/code/ruharness-test-downloads/fresh-home-q67/`; nothing of the
+person's was touched. Exit 1, `2 things are missing`, one of them `the C compiler's memory checks`: `no test program was run,
+for the small helper that runs test programs cannot be made ready: …` (a path, cut off), and the advice `install clang, which
+has them`. The cause, read in the code:
+- The harness's work folder is made first, and with it `~/Library/Caches/ruharness`, in the usual mode, 755
+  (`make_work_dir` in `crates/harness-oracle/src/exec.rs`).
+- A moment later the helper that runs test programs asks that the same folder be private, and refuses it
+  (`private_dir_check` in `perf/launcher.rs`, from `held.rs`).
+- On the person's own computer the folder is older than that helper, and private. The harness's tests that run the doctor or
+  the helper use that real home. So nothing showed. The helper came with gate `q57` (`e81b1886`, 2026-12-26): the fault is
+  about a week old.
+
+A newcomer's first command would have failed on such a home, with advice that cannot help. The person was told the same
+evening. **Decided:** a round of its own, `n10`, before anything else is shown to anyone. The cache folder is made in one
+place, private from the start; one that a failed first run left readable is closed and used; one that others could write is
+still refused; the doctor names the cause, and the folder whole; and there are tests that start from a new home. A fresh Opus
+builder wrote it that evening, a list first. The list agreed with the session's reading, and added that of the first commands
+only `perf run` asked for its helper before the work folder. A fresh Opus reviewer read it before any compile and said yes:
+the folder is made in one place; closing a folder that only its owner could write is sound; no check on the helpers' own
+folder is loosened; on a real folder that is private already nothing changes. Its notes, none of them mended: a link at the
+cache folder itself still meets an older sentence, the work folder's, that names the wrong thing to remove; only the
+ordinary permission bits are read, not a Mac's access lists; a home that belongs to another account is refused in a circle.
+Its compile and its test runs were under way when this was written. **`n10` is not on `main`: on `main` today a newcomer's
+first command fails on a new home.** Until it lands, the README's picture of the start screen is the one from before round
+`n1`, for the picture maker's home is a new one.
+
+**Found beside round `n2`, for later:** `harness project accept` on the command line accepts a program while a question on
+one of its pieces is open. The cockpit refuses that.
+
+**What the readings taught:**
+- A review by reading, before the compile, found faults that passing tests had missed: fourteen noes in one day, three for
+  `n1`, five for `n2`, five for `n6`, one for `n7`.
+- When fresh readers keep finding one more state, change the structure (one function that the key asks and obeys; one list in
+  the code, walked by one test); do not mend case by case.
+- What a builder names as "left" is ruled on then.
+- A clock time is read from `date` or a log, never guessed.
+- A tool that only ever ran on the computer it was made on has never met a new home: one test starts from an empty one.
+
+**Left on the person's disk** by this part, nothing deleted. Under `~/code/ruharness-test-downloads/`: `bzip2-1.0.8-download/`,
+`bzip2/` (as downloaded), `bzip2-run/`, `bzip2-run-cockpit/`, `bzip2-logs/` (with the rehearsal's notes), `bzip2-run-n7/`,
+`zstd-scan-n7/` (111 MB, a copy of the trial without its build folders), `ruharness-bin-n7/` (a build that is not on `main`,
+and out of date), `fresh-home-q67/` (the new home above, with one log), and four small files beside them. The worktrees and
+branches of the builders of `n2`, `n3`, `n4`, `n5`, `n6`, `n7` and `n10`; an empty file that the builder of `n10` made in
+`/tmp` is gone again, removed by that builder. The briefs, in the session's scratch folder, with copies in the session's
+worktree under `target/notes-2026-12-27/`.
+
+**Revisit when** `n6` and `n7` are on `main`: then comes the rehearsal's second half, with a real model through the hand-off,
+on a fresh copy, at a cost the person is told first.
+
+## 2027-01-01 — Before a run, the start screen says what is so, and Space does what the screen says it will (gate `q67`)
+
+**Seen.** The newcomer facts of 2026-12-27 (the entry "Pages for a newcomer …"): lines on the start screen that were untrue
+or misled before a first run. Round `n1`'s part of them: a line said "signed in" though nothing had checked; a known trouble
+with the chat did not say what Space would do about it; no row said what a run does; and the screen could change by itself
+under the person's finger, so that a Space meant for one thing did another.
+
+**Decided and built.** A fresh Opus builder in a worktree of its own: a list by reading only, then the session's rulings, then
+four rounds of code, each read by a fresh reviewer. On `main` the round is 34 commits, `b8015d61..27d495ee`: 45 files, 3,708
+lines added, 451 removed; 39 files in `harness-tui`, two in `harness-cli`, four documents. No crate added, no `Cargo` file
+changed. What a person sees:
+- *No "signed in" before a chat has checked it* (`fcc520ce`). The row `Who writes` has no tick and reads `Claude Code, with
+  its own sign-in`, or names the API key, token or cloud service that the Terminal sets; under it, `its sign-in is checked
+  when the chat starts`. "Run the plan?" says the same, and the chat begins with `starting Claude Code (with its own
+  sign-in)`. A usage limit is called Claude Code's, not that of a Claude subscription (`e534c917`, `6932f420`).
+- *A trouble with the chat is one Space from its dialog.* "Claude Code is not installed" was said for three different
+  things. Now they are `Claude Code was not found`, `Claude Code was found, but its check failed` and `--chat-runtime names
+  no program`, each with steps of its own (`dd183660`). With a trouble that has a dialog the bottom line says `press Space
+  to see how to fix it`, and Space opens that dialog; Check again from there only checks and sends nothing (`4eb494c2`).
+  When the chat's helper program `harness-mcp` is missing there is no dialog, and the way out stands under the row.
+- *A row says what a run does* (`7633eb40`). `The run`: `a piece that passes is accepted without asking you`, `Esc stops it
+  after the step in hand`. It is there when the chat can be used and the project can be read, and the bottom line names the
+  run (`press Space to start the run`, or `to go on with the run`). "A model is asked once or twice per piece" was not so.
+  The line now gives one try each and the repairs that the project's settings allow.
+- *A second of quiet* (`76602f67`, `337ab9b9`). When what Space would do has changed by itself (a run, a check or the first
+  steps ended, a read landed, a command that had refused Space ended, the cockpit has just opened), Space and a click on the
+  bottom line do nothing for one second and the line is grey. The second is counted from the first frame that shows the
+  change, and again from the last input. One pressed too early is dropped and told `One moment: the screen has just changed.
+  Press Space again to start the run`; the last words say what Space does now. Nothing waits after a change that the
+  person's own key made at once, and the second never begins for a refusal.
+- *Space asks one function and obeys it* (`1c0b842b`; `start_act` in `crates/harness-tui/src/app/start_view/moment.rs`). It
+  says what Space would do now, or what refuses it and in which words; the key begins nothing where it is refused.
+- *The refusals* are one list (`Refusal`, same file): the screen is of something at work; the chat cannot be used and has no
+  dialog; there is no step; a command runs here; no `harness` is found; the writer lock cannot be read; a command started
+  elsewhere holds it; a piece has a question open; the step's own item is greyed. Space says which, for example `a command
+  is running (one at a time)`, or `busy: … — wait for it to finish` for one in another terminal. A command that runs here
+  does not refuse the first steps: they begin, and go on after it.
+- *`harness doctor`* (`c26fe597`). With something missing, no Claude Code and no other way found, two of its notes pointed at
+  a last line that names no way. The notes on the chat's program and on who writes the Rust now name `docs/topics/models.md`,
+  "Without Claude Code"; with nothing missing they still name the last line.
+
+**The readings.** Four fresh Opus reviewers, read only; none ran a test or a build. Before each the session read the
+product's diff.
+- *The first* found everything else sound and said no for two faults in the second of quiet. On the finished screen an early
+  Space was dropped and nothing said so. And Space waited after the person's own Esc had closed the typed line, when the
+  set-up ended in the same pass, and after a closed Accept box.
+- *The second* found both mended, and two more states. The chat's line could overwrite what an early Space had been told. And
+  after the person's own `y` had started a command, the screen took "Space is refused now" for a change by itself, waited,
+  and promised `Press Space again for the next step`, though that Space would be refused. That made four faults in two
+  readings, each a state nobody had thought of, so the session ruled structure and not cases. **The second belongs to an
+  act, never to a refusal. The answer to an early Space cannot be hidden:** it is drawn first in its row while it lives. And
+  two lists are kept in the code, each walked by one test: everything that can write in that row (`NoteBy` in `notes.rs`),
+  and every way Space is refused.
+- *The third* read before anything was compiled, found both rules held, and said no for one state: choosing a program where
+  the project has only libraries and `harness` was not found. The screen promised an act and the key refused. It confirmed
+  what the session had read: the function that says what Space would do was a second copy of what the key did. The builder
+  then made the key ask that function and obey it, and the key's own copies of the conditions are gone.
+- *The fourth* read that change whole and said yes: no state where Space was refused before and now acts, no other way to the
+  same act that lost its condition, every refusal true, and no second that begins for a refusal. Its three notes were mended:
+  the agreement test judges after the loop's next step, one page sentence, a capital letter.
+
+**The agreement test** (`what_is_said_of_space_is_what_space_does`, in `view/tests/start_agreement.rs`) presses Space on the
+start screens it lists, under each of eight states that can be made there: where Space is refused nothing begins and there
+are words, and where it is not, something begins. It leaves out the screens of something at work, and it does not hold that
+what begins is the very thing the line names.
+
+**Checked.** The builder's whole run of `harness-tui`: 1,211 passed, none failed, 10 ignored (the library's 1,181 in 347 s).
+After it only tests changed, four of them new. The agreement test fails when either of the two old faults is put back. Of the
+conditions that the round touched, the builder took 37 off one at a time: a test noticed 28 at once, 8 are now held by
+four new tests, and 1 was left (an open question that refuses a first step: no screen reaches it).
+**The gate** was clean in one run: `q67` on `27d495ee`, all eight crates, 22:28:39 to 23:16:02 on 2027-01-01, every line read
+by the session, no test run again. Format, clippy and build exit 0; every crate exit 0 with no failed test: core 673, llm
+490, oracle 945, cli 390, tui 1,215, mcp 102, scan 160, detect 13 passed. That is 3,988 in all, 35 more than in gate `q66`, all
+of them in tui. The cockpit's library tests took 308.04 s (1,185 passed, 2 ignored) against 260.54 s in gate `q66` (1,150
+passed). Pushed at 23:16:38 as `27d495ee`.
+*The temporary folder and the processes,* counted by the session: after the gate (23:16) the person's temporary folder held
+4,291 entries. No count was taken just before this gate; after gate `q66` it held 3,032. Between the two lie five days with
+builders' test runs, so this gate's own share is not known. The account's processes: 406 just before the gate, 411 after.
+
+**On the zstd trial.** Before the gate a build of the same commit printed `state status` (byte for byte the last proof's) and
+`run --list` (nothing to move: every piece is in Rust and accepted); reading only. The gate's three programs were copied to
+`ruharness-bin` at 23:16:58, with no run on the trial, and compared equal. Against the build of gate `q66` that lay there,
+`harness` and `harness-tui` differ and `harness-mcp` is byte for byte the same. The proof ran 23:17:15 to 23:41:15, eight
+steps, one command at a time, each exit 0 (logs 218 to 225). The adoption file's checksum was the same at the start and after
+each writing step.
+- `state status` (218): byte for byte what the build of gate `q66` printed last. `verify --behind` (219): nothing to do.
+- `export` (220): its lines as in the proof of gate `q66`, every one; the README differs from the one before only in its date
+  line (2027-01-02, for the tool's days are UTC's).
+- `inputs check` (221), 20 minutes: 29,520 runs (820 inputs, 36 ways), the Rust program and the C program agree on every one,
+  7,078 with an error on both sides; every line but the progress lines as in the last proof. It watched 7,200 of the runs:
+  809 functions of the C seen to run, 914 with the scenarios, none in the own files of four pieces (`u-datagen`, `u-lorem`,
+  `u-benchfn`, `u-zstd_compress-8`).
+- `state status` (222): as at the start, but for the date 2027-01-02 UTC in two lines.
+- `own-tests run` (223): `play` passes (21.8 s with the Rust, 21.4 s all in C) and `cli` passes (57.2 s and 1 min 03 s);
+  neither passes with the stand-in that only fails.
+- `harness run` (224): its lines as in the last proof, every one: every piece is in Rust and accepted, the check on many real
+  inputs agrees already, and the program is written (45 pieces and its start; the three samples pass). The README it wrote
+  differs from that of step 220 only in the dates of the checks made between the two.
+- `state status` (225): as at the start, but for the date 2027-01-02 UTC in four lines.
+
+Say with these numbers what the kickoff says: the session wrote the scenarios and the inputs, 914 of 1,563 functions were
+seen to run, and most of the program's options were never compared. *What it shows:* the command line does on a finished
+program what it did. It shows nothing of this round's own change, for it neither opens the cockpit nor runs the doctor. The
+46 pieces were not checked again one by one.
+
+**The pages** are on `main` since 23:23:41, four commits on the gated one (`c0246cf3`); none touches the tool's code. A pages
+writer changed five pages (`671b310c`: `README.md`, `docs/TUTORIAL.md`, `docs/TESTING-GUIDE.md`, `docs/CHAT-PANE-DESIGN.md`,
+`docs/RUN-THE-PLAN-DESIGN.md`). A fresh narrow reader held every quoted screen word to the code and said yes, with four notes,
+which the session mended in the code's words (`b27d8316`). The narrow reader of that mend found one more sentence: while a
+run is paused, a refused act has the pause's own words (`adc69cf1`). The picture maker's script for the start screen waits out
+the second of quiet before it presses Space (`c0246cf3`).
+
+**Not shown.** Nobody pressed the keys in a real terminal, and the cockpit of this build was not run on the trial. The start
+screen's picture in the README is older than this round. The session's try at drawing it again is what found the fault on a
+new home folder (the entry before this one); it is drawn again when `n10` is on `main`.
+
+**What changes for a person.** Before a first run the start screen no longer says "signed in" when nothing has checked it. A
+trouble that it knows of says what Space will do about it. And when the screen changes by itself, a Space pressed in the
+second after it does nothing and is told so: one meant for the screen before does not start the step of the new one.
+
+**Known, and not mended** (each from a reviewer or the builder):
+- A refusal's words stay on the screen after their cause is gone, until the next key.
+- Opening a program that is not scanned yet, while `harness` is not found, makes the set-up try the scan again without end
+  until Esc (older than the round; a newcomer with a broken install could meet it).
+- "How your project is built", begun while a command runs, promises the box and only waits.
+- A Rust program that cannot be read is found only on trying.
+- In a very low window the row with the answer to an early Space can be dropped.
+
+**Left on the person's disk.** Nothing was deleted by hand. The builder's build folder went through
+`devtools/clean-builder-builds.sh --delete agent-afcf2a92cf65a19f6` after the push and the proof, under the person's standing
+yes (4.2 GB by the script's list, at 23:42:09). The script's list then still showed six other builders' folders; the work of
+none of them is on `main`, so none went. Left: the builder's worktree with its branch `n1`, whose commits are on `main` under
+other ids; the pages writer's worktree and branch (`agent-a682df9d09b0bc747`, `pages-q67`); `ruharness-bin-next` (the
+session's staged build of the gated commit); in the trial's log folder the proof's files (`proof-q67.sh`, `.log`, `.start`,
+`.done`, the logs 218 to 225, three README copies); in the session's worktree the small logs of the pre-builds and trial
+reads and a copy of the old start picture under `target/gates/`, and what the picture maker's failed run left under
+`target/screens-work-q67/`; the briefs and this writer's files in the session's scratch folder; the worktree and branch of the
+writer of these records (`agent-a6951e4436289832a`, `q67-records`).
+
+**Revisit when** a newcomer first meets the start screen, or `n2` lands on it.
