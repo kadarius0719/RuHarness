@@ -14,8 +14,8 @@
 //! with no end is a run the cockpit did not live to finish.
 
 use super::plan_run::{
-    named, spent_tail, totals_words, without_space_endings, without_the_write, PlanRun, RunChoice,
-    Spent,
+    named, spent_tail, totals_words, with_the_start_way, without_space_endings, without_the_write,
+    PlanRun, RunChoice, Spent,
 };
 use super::*;
 use crate::rust_program::Row as ProgramRow;
@@ -506,10 +506,16 @@ impl App {
         let held = self.snapshot.held_back();
         // While the project cannot be read, without what Space does at other
         // times; and the way to a write that is held back only while one is.
-        let said = |words: &str| match (unread, to_write && !held.is_empty()) {
-            (true, _) => without_space_endings(words),
-            (false, true) => words.to_string(),
-            (false, false) => without_the_write(words),
+        let said = |words: &str| {
+            let words = match self.start_chat_way() {
+                Some(way) => with_the_start_way(words, way),
+                None => words.to_string(),
+            };
+            match (unread, to_write && !held.is_empty()) {
+                (true, _) => without_space_endings(&words),
+                (false, true) => words,
+                (false, false) => without_the_write(&words),
+            }
         };
         let head = match &rec.ended {
             Some(e) if e.stopped => format!(
@@ -641,7 +647,10 @@ impl App {
             lines.push(format!("{NOT_REACHED} ({})", waiting.len()));
             lines.push(format!("  {}", waiting.join(", ")));
         }
-        if !unread && !self.plan_run_pieces().is_empty() {
+        // Over the start screen, while the chat cannot be used, Space starts no
+        // run: its way is in the head.
+        let no_run = self.start.up && self.chat_unavailable().is_some();
+        if !unread && !no_run && !self.plan_run_pieces().is_empty() {
             lines.push(String::new());
             lines.push("Space on the tool row starts a new run over what is left.".into());
         }

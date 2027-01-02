@@ -268,6 +268,22 @@ impl App {
         self.start_offer().map(|o| format!("{:?}", o.act))
     }
 
+    /// The way out of a chat that cannot be used, for a card over the start
+    /// screen: its Space, or, where Space does something else first, the detail
+    /// view's menu. `None` while the detail view is under the card.
+    pub(in crate::app) fn start_chat_way(&self) -> Option<&'static str> {
+        if !self.start.up {
+            return None;
+        }
+        Some(match self.start_offer().map(|o| o.act) {
+            Some(Does::Fix) => "Space on the start screen shows how to fix it",
+            _ => {
+                "d on the start screen shows every step, and the tool row's menu there has \
+                 Check the chat's connection"
+            }
+        })
+    }
+
     /// The next key: what was said of an early Space goes.
     pub(super) fn start_early_seen(&mut self) {
         self.start.moment.early = None;

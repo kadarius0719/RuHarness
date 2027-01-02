@@ -155,3 +155,71 @@ fn check_again_from_here_only_checks() {
     assert!(s.contains("▶  press Space to go on with the run\n"), "{s}");
     assert!(s.contains(RUN_ACCEPTS), "{s}");
 }
+
+/// A sign-in that fails as a run starts stops it, and the run's report opens
+/// over the start screen: its way out is what that screen offers. Over the
+/// detail view it is the item of the tool row's menu, as it was.
+#[test]
+fn the_report_of_a_failed_sign_in_says_the_way_from_where_it_opens() {
+    for start in [true, false] {
+        let tmp = TmpDir::new("start-signed-out");
+        let mut app = super::start_screen::live("start-signed-out", &tmp);
+        press(&mut app, KeyCode::Char(' '));
+        assert!(app.plan_run.is_some());
+        app.start.up = start;
+        let problem = problem(Trouble::NotSignedIn).unwrap();
+        app.chat.problem = Some(problem.clone());
+        app.on_chat_event(
+            crate::chat::Event::Unavailable { problem },
+            std::time::Instant::now(),
+        );
+        assert!(app.plan_run.is_none());
+        let s = screen(&mut app, &format!("signed out, start {start}"));
+        let card = |app: &App| match &app.mode {
+            Mode::Explain { lines, .. } => lines.clone(),
+            other => panic!("no report: {other:?}"),
+        };
+        let lines = card(&app);
+        let menu = "choose Check the chat's connection to see how to fix it — check the chat's \
+                    connection (the tool row's menu), then Space on the tool row starts a new run.";
+        let here = "Space on the start screen shows how to fix it.";
+        let (is, is_not) = if start { (here, menu) } else { (menu, here) };
+        let head = format!("the chat cannot be used: Claude Code is not signed in — {is} No piece");
+        assert!(lines[0].contains(&head), "{lines:?}");
+        assert!(!lines[0].contains(is_not), "{lines:?}");
+        let again = "Space on the tool row starts a new run over what is left.";
+        assert_eq!(lines.last().unwrap() == again, !start, "{lines:?}");
+        assert!(!start || !s.contains("tool row"), "{s}");
+        // Said and so: the card closed, Space there opens the dialog.
+        press(&mut app, KeyCode::Esc);
+        if start {
+            press(&mut app, KeyCode::Char(' '));
+            let Mode::Dialog(c) = &app.mode else {
+                panic!("no dialog: {:?}", app.mode)
+            };
+            assert_eq!(c.purpose, Purpose::Connection);
+            // Where Space opens a piece first, the way is the detail view's.
+            press(&mut app, KeyCode::Esc);
+            for u in &mut app.files.units {
+                u.state = crate::files::UnitState::Failing;
+            }
+            app.open_plan_report();
+            let lines = card(&app);
+            let way = "d on the start screen shows every step, and the tool row's menu there has \
+                       Check the chat's connection.";
+            assert!(
+                lines[0].contains(&format!("signed in — {way} No piece")),
+                "{lines:?}"
+            );
+            press(&mut app, KeyCode::Esc);
+            press(&mut app, KeyCode::Char('d'));
+            app.select(crate::tree::Selection::Project);
+            press(&mut app, KeyCode::Enter);
+            let Mode::Menu(m) = &app.mode else {
+                panic!("no menu: {:?}", app.mode)
+            };
+            let has = |i: &crate::menu::Item| i.label.contains("Check the chat's connection");
+            assert!(m.items.iter().any(has), "{:?}", m.items);
+        }
+    }
+}

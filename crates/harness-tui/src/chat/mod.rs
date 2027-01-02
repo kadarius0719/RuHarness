@@ -170,10 +170,7 @@ impl Problem {
 
     /// Why the chat's items are greyed, and the way to the walk-through.
     pub fn reason(&self) -> String {
-        format!(
-            "{} — choose Check the chat's connection to see how to fix it",
-            self.title()
-        )
+        format!("{} — {CHOOSE_CONNECTION}", self.title())
     }
 
     /// The dialog's body: what the chat needs, the steps, what was seen.
@@ -2082,6 +2079,10 @@ fn last_page(text: &str, key: &str) -> bool {
         && v.get("omitted").is_some_and(Value::is_null)
         && v.get("request_key").and_then(Value::as_str) == Some(key)
 }
+
+/// The way to the walk-through, where its item is on a menu.
+pub(crate) const CHOOSE_CONNECTION: &str =
+    "choose Check the chat's connection to see how to fix it";
 
 /// The chat's warning that what Claude Code is paid with (a subscription, a
 /// key, a service) is close to its usage limit. Never "the plan's limit": on

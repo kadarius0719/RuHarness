@@ -487,7 +487,7 @@ impl App {
         self.chat.take_stirred() || any
     }
 
-    pub(super) fn on_chat_event(&mut self, event: ChatEvent, now: Instant) {
+    pub(crate) fn on_chat_event(&mut self, event: ChatEvent, now: Instant) {
         match event {
             ChatEvent::Ask {
                 gen,

@@ -470,6 +470,25 @@ pub(crate) fn without_the_write(words: &str) -> String {
     words.replace(&format!(" {}", finish::WRITE_ALL_THE_SAME), "")
 }
 
+/// The way out of a chat that cannot be used, where the tool row is on screen.
+const CHAT_WAY: &str = "check the chat's connection (the tool row's menu)";
+
+/// `words` of a run that a chat which cannot be used stopped, over the start
+/// screen: it has no tool row and no such item, so `way` says what it offers
+/// instead. Any other words are left as they are.
+pub(super) fn with_the_start_way(words: &str, way: &str) -> String {
+    let Some((said, rest)) = words.split_once(&format!(" — {CHAT_WAY}")) else {
+        return words.to_string();
+    };
+    let rest = rest
+        .strip_prefix(&format!(", then {AGAIN_NEW}"))
+        .unwrap_or(rest);
+    let said = said
+        .strip_suffix(&format!(" — {}", crate::chat::CHOOSE_CONNECTION))
+        .unwrap_or(said);
+    format!("{said} — {way}{rest}")
+}
+
 /// What three pieces in a row not moved may mean, until the check-up of
 /// this computer says ([`super::checkup`]).
 pub(crate) const SETUP_DOUBT: &str = "something may be wrong with the setup";
@@ -553,7 +572,7 @@ impl Stop {
             ),
             Stop::Unavailable(why) => (
                 format!("the chat cannot be used: {why}"),
-                format!("check the chat's connection (the tool row's menu), then {AGAIN_NEW}"),
+                format!("{CHAT_WAY}, then {AGAIN_NEW}"),
             ),
             Stop::Stale(why) => (format!("the plan is out of date: {why}"), WHAT_FIRST.into()),
             Stop::ThreeInARow([a, b, c]) => (
