@@ -738,7 +738,10 @@ fn a_refusal_is_on_the_screen_to_its_last_word() {
         w.app.mode = Mode::Normal;
         drawn(&mut w.app);
         w.app.say_refused("Accept t-lzg", why.clone());
-        assert_eq!(matches!(w.app.mode, Mode::Explain { .. }), card, "{why}");
+        match &w.app.mode {
+            Mode::Explain { lines, .. } => assert!(card && lines == &[why.clone()], "{lines:?}"),
+            _ => assert!(!card, "{why}"),
+        }
         let s = drawn(&mut w.app);
         let words: Vec<&str> = why.split(' ').collect();
         let end = words[words.len() - 5..].join(" ");
@@ -885,25 +888,32 @@ fn what_the_first_steps_ask_is_left_with_esc() {
     stands(&mut w, "the project cannot be read", "a refusal at once");
 }
 
+/// The box of the first steps' Accept is open: a file to choose, chosen.
+fn boxed() -> World {
+    let mut w = begin(Way::Accept, false);
+    w.app = up(cockpit(&w.dir.0));
+    assert_eq!(w.app.start_take(LZG_TOOL.into()), Command::None);
+    assert_eq!(w.presses(true), Command::None);
+    assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
+    assert!(w.app.start_chain_on());
+    w
+}
+
+/// Yes in that box: the Accept to run.
+fn said_yes(w: &mut World) -> crate::app::Pending {
+    match w.presses(true) {
+        Command::Accept(a) => a.into_pending(),
+        other => panic!("no accept: {other:?} {:?}", w.app.notice),
+    }
+}
+
 /// The box of the first steps is open, and a command ends. Another one is no
 /// answer to it, nor is an Accept of the chat's: Esc after it ends the first
-/// steps. So does an Accept that was refused; one that failed stops them. After
-/// the person's own, ended well, the set-up opens the tool, scans it and makes
-/// its plan, and the screen never says that nothing was accepted.
+/// steps, as after an Accept that was refused. One that failed stops them.
 #[test]
 fn only_an_accept_answers_the_first_steps_box() {
     use crate::app::{Act, Pending};
-    use crate::spawn::ChildMsg;
     use std::os::unix::process::ExitStatusExt;
-    let boxed = || {
-        let mut w = begin(Way::Accept, false);
-        w.app = up(cockpit(&w.dir.0));
-        assert_eq!(w.app.start_take(LZG_TOOL.into()), Command::None);
-        assert_eq!(w.presses(true), Command::None);
-        assert!(matches!(w.app.mode, Mode::Dialog(_)), "{:?}", w.app.mode);
-        assert!(w.app.start_chain_on());
-        w
-    };
     // A command that starts, ends and is read: what the loop then does.
     let ends = |w: &mut World, p: &Pending, code: i32| {
         w.app.on_spawned(p);
@@ -912,11 +922,6 @@ fn only_an_accept_answers_the_first_steps_box() {
         w.app.load_now();
         by_itself(&mut w.app)
     };
-    let accepts = |w: &mut World| match w.presses(true) {
-        Command::Accept(a) => a.into_pending(),
-        other => panic!("no accept: {other:?} {:?}", w.app.notice),
-    };
-
     // Two commands that answer nothing.
     for chats in [false, true] {
         let mut w = boxed();
@@ -924,7 +929,7 @@ fn only_an_accept_answers_the_first_steps_box() {
             false => w.app.act_argv(Act::CheckUp, None, None, None).unwrap(),
             true => {
                 let mut other = boxed();
-                let mut p = accepts(&mut other);
+                let mut p = said_yes(&mut other);
                 p.chat = Some(Box::new(super::setup_chain::a_chat_tag()));
                 p
             }
@@ -948,7 +953,7 @@ fn only_an_accept_answers_the_first_steps_box() {
     let s = drawn(&mut w.app);
     assert!(s.contains(LEFT), "{s}");
     let mut w = boxed();
-    let p = accepts(&mut w);
+    let p = said_yes(&mut w);
     assert_eq!(ends(&mut w, &p, 1), Command::None);
     let chain = w
         .app
@@ -957,11 +962,19 @@ fn only_an_accept_answers_the_first_steps_box() {
         .as_ref()
         .expect("it says where it stopped");
     assert!(chain.failed.is_some() && w.app.setup.is_none());
+}
 
-    // Ended well, a warning beside it or not.
+/// The person's own Accept in the first steps ended well, a warning beside it or
+/// not: the set-up opens the tool, scans it and makes its plan, and the screen
+/// never says that nothing was accepted.
+#[test]
+fn an_accept_that_ended_well_is_never_called_none() {
+    use crate::app::Act;
+    use crate::spawn::ChildMsg;
+    use std::os::unix::process::ExitStatusExt;
     for warned in [false, true] {
         let mut w = boxed();
-        let p = accepts(&mut w);
+        let p = said_yes(&mut w);
         std::fs::rename(w.aside(), tool_dir(&w.dir.0)).unwrap();
         let root = w.dir.0.clone();
         // Not scanned and not planned yet, as a tool just accepted.
