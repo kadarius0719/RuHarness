@@ -697,7 +697,7 @@ doctor: this computer is ready to migrate a C program
 | You see | Do this |
 |---|---|
 | `harness not found` (or the same for the other two) | Run `source "$HOME/.cargo/env"`, or open a new Terminal window and run `cd ~/code/RuHarness`. Then run these boxes again. If it is still missing, redo Step 0.19. |
-| a line starting `doctor: MISSING —` | The line says what to install. Do that, then run `harness doctor` again. |
+| a line starting `doctor: MISSING —` | The line says what to install or what to put right. Do that, then run `harness doctor` again. |
 | the last line says `nothing here can write the Rust yet` | The tools are there, but no model is set up. The line names the three ways; [Without Claude Code](topics/models.md#without-claude-code) explains them. This guide's own steps still work: they use answers written for you. |
 | `error: unrecognized subcommand 'doctor'` | Your `harness` is older than this guide. Redo Steps 0.17–0.19. |
 
