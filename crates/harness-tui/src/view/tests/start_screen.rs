@@ -165,6 +165,28 @@ fn before_you_start() {
         ),
         "{s}"
     );
+    // One is "1 repair", and none is none.
+    for (driver, turns, want) in [
+        (1, 2, "One try each, and up to 1 repair."),
+        (
+            1,
+            1,
+            "One try each, and up to 1 repair for a test program, none for the Rust.",
+        ),
+        (
+            0,
+            2,
+            "One try each, and no repairs for a test program, 1 for the Rust.",
+        ),
+        (0, 1, "One try each, and no repairs."),
+    ] {
+        (app.driver_repairs, app.migrate_turns) = (driver, turns);
+        let s = words(&mut app, "before you start, one repair or none");
+        assert!(
+            s.to_lowercase().contains(&want.to_lowercase()),
+            "{want}: {s}"
+        );
+    }
     // None in Rust: "Before you start", Space starts.
     for info in &mut app.files.units {
         if info.state.in_rust() {

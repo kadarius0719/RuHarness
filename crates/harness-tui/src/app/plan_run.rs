@@ -520,6 +520,23 @@ fn three_not_judged(three: &[(String, KeptFor); 3]) -> (String, String) {
     )
 }
 
+/// "up to 3 repairs", by the project's setting: one is "1 repair".
+pub(super) fn up_to_repairs(n: u32) -> String {
+    match n {
+        0 => "no repairs".into(),
+        1 => "up to 1 repair".into(),
+        n => format!("up to {n} repairs"),
+    }
+}
+
+/// The same setting for the Rust, named after the test program's repairs.
+pub(super) fn and_for_rust(n: u32) -> String {
+    match n {
+        0 => "none".into(),
+        n => n.to_string(),
+    }
+}
+
 impl Stop {
     /// What happened, and the way out.
     fn words(&self) -> (String, String) {
@@ -1107,10 +1124,14 @@ impl App {
     pub(super) fn plan_run_body(&self, pieces: &[String]) -> Vec<String> {
         let driver = self.driver_repairs;
         let rust = self.migrate_turns.saturating_sub(1);
-        let repairs = if driver == rust {
-            format!("up to {rust} repairs each")
-        } else {
-            format!("up to {driver} repairs of the test program and {rust} of the Rust")
+        let repairs = match (driver, rust) {
+            (0, 0) => up_to_repairs(0),
+            (d, r) if d == r => format!("{} each", up_to_repairs(r)),
+            (d, r) => format!(
+                "{} of the test program and {} of the Rust",
+                up_to_repairs(d),
+                and_for_rust(r)
+            ),
         };
         let is_start = |id: &String| {
             self.snapshot
@@ -1119,8 +1140,8 @@ impl App {
         };
         let what = match pieces {
             [one] if is_start(one) => format!(
-                "For the one piece with no Rust yet, {one}: its Rust and the judge on it, with up \
-                 to {rust} repairs."
+                "For the one piece with no Rust yet, {one}: its Rust and the judge on it, with {}.",
+                up_to_repairs(rust)
             ),
             [one] => format!(
                 "For the one piece with no Rust yet, {one}: its test program, its Rust, and the \

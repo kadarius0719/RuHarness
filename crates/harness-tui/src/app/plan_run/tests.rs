@@ -1309,6 +1309,35 @@ fn the_offer_the_menu_item_and_the_dialog() {
         "For the one piece with no Rust yet, u-cache: its test program, its Rust, and the \
          judge on both, with up to 3 repairs each."
     ));
+    // The program's start has no test program; one repair is one.
+    let start = (a.snapshot.units.iter())
+        .find(|u| u.program_start().is_some())
+        .unwrap()
+        .unit
+        .id
+        .clone();
+    for (driver, turns, both, rust) in [
+        (1, 2, "up to 1 repair each", "up to 1 repair"),
+        (0, 1, "no repairs", "no repairs"),
+        (
+            1,
+            1,
+            "up to 1 repair of the test program and none of the Rust",
+            "no repairs",
+        ),
+    ] {
+        (a.driver_repairs, a.migrate_turns) = (driver, turns);
+        let said = a.plan_run_body(&["u-cache".into()])[0].clone();
+        assert!(
+            said.ends_with(&format!("the judge on both, with {both}.")),
+            "{said}"
+        );
+        let said = a.plan_run_body(std::slice::from_ref(&start))[0].clone();
+        assert!(
+            said.ends_with(&format!("the judge on it, with {rust}.")),
+            "{said}"
+        );
+    }
     // Without the whole-program check: the warning line.
     let toml = a.config.config_file();
     let text = std::fs::read_to_string(&toml).unwrap();

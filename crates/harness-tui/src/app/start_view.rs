@@ -12,7 +12,7 @@
 //! the program opens on the start screen unless the settings file says
 //! `open = "steps"` or `--steps` is given.
 
-use super::plan_run::{totals_words, Consent};
+use super::plan_run::{and_for_rust, totals_words, up_to_repairs, Consent};
 use super::{App, Command, Focus, Mode, Purpose};
 use crate::dialog::Choice;
 use crate::files::UnitState;
@@ -1170,13 +1170,17 @@ impl App {
         let rust = self.migrate_turns.saturating_sub(1);
         let writes = "A model writes the Rust, and test programs where needed";
         if driver == rust {
-            vec![format!("{writes}: one try each, and up to {rust} repairs.")]
+            vec![format!(
+                "{writes}: one try each, and {}.",
+                up_to_repairs(rust)
+            )]
         } else {
             vec![
                 format!("{writes}."),
                 format!(
-                    "One try each, and up to {driver} repairs for a test program, {rust} for the \
-                     Rust."
+                    "One try each, and {} for a test program, {} for the Rust.",
+                    up_to_repairs(driver),
+                    and_for_rust(rust)
                 ),
             ]
         }
