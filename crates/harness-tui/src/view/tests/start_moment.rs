@@ -13,7 +13,7 @@ use super::inputs_said::{changed, ASKS_AGAIN};
 use super::start_chat::{chat_idle, problem};
 use super::start_recheck::readme_shape;
 use super::start_screen::{live, up};
-use super::unread::{lands, unread};
+use super::unread::{fails, lands, unread};
 use super::*;
 use crate::app::asks::tests::{ask, press};
 use crate::app::asks::HandOff;
@@ -23,7 +23,7 @@ use crate::app::start_view::chain::Failed;
 use crate::app::start_view::moment::{Refusal, MOMENT};
 use crate::app::start_view::notes::NoteBy;
 use crate::app::start_view::recheck::Rechecked;
-use crate::app::Hit;
+use crate::app::{Hit, LoadWhy};
 use crate::chat::Trouble;
 use crate::files::UnitState;
 use crate::frames::{BUSY_WAIT, IDLE_WAIT};
@@ -1071,4 +1071,157 @@ fn what_a_space_is_told_is_seen_in_a_full_window() {
     let t = app.now + ms(10);
     let s = frame(&mut app, t);
     assert!(s.contains("a command is running (one at a time)"), "{s}");
+}
+
+/// Each note of the start screen under an early Space: the ones that came later
+/// than any key stay, and are there again once the answer ends; the ones that
+/// answered a key go, also when one that came by itself stood there before.
+#[test]
+fn which_notes_an_early_space_leaves() {
+    fn began(app: &mut App) {
+        app.start_chain_begin(true, None);
+    }
+    fn esc(app: &mut App) {
+        let t = app.now + ms(10);
+        at(app, KeyCode::Esc, t);
+    }
+    // What is left by it, the words, and whether they stay.
+    type Left = (fn(&mut App), &'static str, bool);
+    let notes: [Left; 5] = [
+        (tool_cannot_be_opened, "cannot be opened", true),
+        (
+            |app| {
+                began(app);
+                unread(app);
+                app.start_chain_step();
+            },
+            "The set-up stopped: the project could not be read",
+            true,
+        ),
+        (
+            |app| {
+                began(app);
+                app.running = true;
+                esc(app);
+                app.running = false;
+                app.start_chain_step();
+            },
+            "Stopped after the step in hand",
+            true,
+        ),
+        // The run's `y`, its dialog opened before the read failed.
+        (
+            |app| {
+                let t = app.now + ms(10_000);
+                app.choose(&crate::menu::item(
+                    crate::app::plan_run::ITEM,
+                    crate::menu::Action::RunPlan,
+                    None,
+                ));
+                tool_cannot_be_opened(app);
+                unread(app);
+                frame(app, t);
+                frame(app, t + ms(400));
+                at(app, KeyCode::Char('y'), t + ms(500));
+            },
+            "Nothing was started: the project cannot be read",
+            false,
+        ),
+        // The person's own `g`.
+        (
+            |app| {
+                tool_cannot_be_opened(app);
+                unread(app);
+                fails(app, LoadWhy::Key);
+            },
+            "Read again, and it still cannot be read",
+            false,
+        ),
+    ];
+    let tmp = TmpDir::new("moment-left");
+    for (n, (leaves, words, stays)) in notes.into_iter().enumerate() {
+        let mut app = live(&format!("moment-left-{n}"), &tmp);
+        leaves(&mut app);
+        let note = |app: &App| app.start_model(app.now).note.unwrap_or_default();
+        assert!(note(&app).contains(words), "{words}: {}", note(&app));
+        let t = app.now + ms(100);
+        frame(&mut app, t);
+        space(&mut app, t + ms(100));
+        let s = frame(&mut app, t + ms(110));
+        assert!(s.contains("One moment"), "{words}:\n{s}");
+        at(&mut app, KeyCode::Char('x'), t + ms(200));
+        assert_eq!(note(&app).contains(words), stays, "{words}: {}", note(&app));
+    }
+}
+
+/// A command that runs here refuses no first step: Space begins them, nothing
+/// else is said, and once the command is over they go on, or end at the one
+/// thing they cannot do by themselves, with its second.
+#[test]
+fn the_first_steps_wait_for_the_command_that_runs_here() {
+    let tmp = TmpDir::new("moment-first-steps");
+    let (screens, _kept) = every_screen("first-steps", &tmp);
+    let first = ["Begin", "GoOn", "Take", "Say"];
+    let mut walked = 0;
+    for (does, mut app) in screens {
+        if !first.contains(&does) {
+            continue;
+        }
+        walked += 1;
+        app.running = true;
+        seen(&mut app);
+        assert_eq!(app.start_does().as_deref(), Some(does));
+        let t = app.now + ms(10_000);
+        frame(&mut app, t);
+        space(&mut app, t + ms(10));
+        assert!(app.start_chain_on(), "{does}");
+        assert_eq!(app.mode, Mode::Normal, "{does}");
+        assert_eq!(app.start.note, None, "{does}");
+        pass(&mut app, t + ms(20));
+        app.running = false;
+        let went_on = pass(&mut app, t + ms(5000));
+        if does == "Say" {
+            assert_eq!(went_on, Command::None);
+            assert_eq!(app.start_does().as_deref(), Some("Say"));
+            assert!(app.start_waits());
+        } else {
+            assert!(matches!(went_on, Command::Spawn(_)), "{does}: {went_on:?}");
+        }
+    }
+    assert_eq!(walked, first.len());
+}
+
+/// "Which program?" with no `harness`: one with a file to choose opens that
+/// choice, which needs none.
+#[test]
+fn a_file_to_choose_needs_no_harness() {
+    let (_tmp, mut app) = on("moment-file", &|root| {
+        write_map(root, &map_text("stated", false))
+    });
+    app.config.harness = None;
+    app.start.choice = 1;
+    seen(&mut app);
+    assert_eq!(app.start_does().as_deref(), Some("Take"));
+    let t = app.now + ms(10_000);
+    frame(&mut app, t);
+    space(&mut app, t + ms(10));
+    assert!(matches!(app.mode, Mode::Menu(_)), "{:?}", app.start.note);
+}
+
+/// Runs that differ on real inputs are read on their own row: the finished
+/// screen's Space goes there, which needs no `harness`, and no further.
+#[test]
+fn the_real_inputs_row_needs_no_harness() {
+    let base = super::start_screen::written("moment-differs");
+    let mut app = changed(&base, Some(super::inputs::differ));
+    super::rust_program::all_in_rust(&mut app);
+    let mut app = up(app);
+    app.config.harness = None;
+    seen(&mut app);
+    assert_eq!(app.start_does().as_deref(), Some("Next"));
+    let t = app.now + ms(10_000);
+    frame(&mut app, t);
+    space(&mut app, t + ms(10));
+    assert!(!app.start.up, "{:?}", app.start.note);
+    assert_eq!(app.selection, Selection::Inputs);
 }

@@ -12,7 +12,9 @@
 //!   a read is asked for, a box is open, or the detail view is up and says no
 //!   refusal.
 //!
-//! It does not hold that what Space does is the very thing the line names.
+//! It does not hold that what Space does is the very thing the line names, nor
+//! that what refuses it has to: where a state that refuses others lets Space
+//! act, `start_moment.rs` says so.
 //!
 //! The keys are read through the loop's own step, without the shared helper
 //! that waits the second out.
