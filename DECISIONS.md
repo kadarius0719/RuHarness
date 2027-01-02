@@ -13878,7 +13878,14 @@ on says why, to its last word.
 **A design note for after them,** which these readings made heavier: take function names, and where each function begins and ends,
 from the compiler's own reading of this build (its syntax tree, or the text after its own macro expansion), for the scan and for
 the planted bugs alike. Reading C text cannot be made certain where macros and `#if` lines shape the code. A first small trial
-would time it on bzip2's and zstd's largest files. Also older, and for that round: by reading, the scan records no function for
+was made by the session the same night, with no cargo: `cc -fsyntax-only -Xclang -ast-dump=json <file>` and a reader of
+fifty lines that goes by the tree's byte offsets. On a made-up file with the shapes that fooled the text readers it gave the
+right name and the right first and last line of every function, in each build: `int API(pack)(…)` as `pack`; `static int
+IMPL(pack)(…)` as `impl_pack`; `Count (unpack)(Count a)` as `unpack`; an `#ifdef` that ends one function and begins the next as
+one function without the flag and two with it; a `#line` inside a comment ignored; functions that a macro writes whole, each
+by its name. On zopfli's largest file (931 lines) the tree took 0.11 s and 17.8 MB, and reading it 0.12 s. Not tried: bzip2's
+and zstd's files (downloaded C is compiled only inside the confinement, where the product would run this), a very large
+file, another version of clang (the tree is clang's own output, not a promised format), gcc (it has none). Also older, and for that round: by reading, the scan records no function for
 `Count (pack)(Count a) { … }` (a type that is a typedef, the name in brackets).
 
 **Left on the person's disk.** Nothing was deleted by hand. The two builders' build folders went through

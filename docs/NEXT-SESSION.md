@@ -32,8 +32,8 @@ Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; 
    build's `-D`, `-I` flags are noticed): written, not compiled, to be rebased. Then, not begun, `n8` (a refusal is said before
    a run) and `n9` (planted bugs with another function's name: first count such files; a comment line like `#line 12 "x.def"` is
    taken for the compiler's marker, so code below it counts as left out of the build: its bugs are drawn last, and what the
-   harness cannot read there is not refused); names and extents from the compiler's own reading, a small trial first. Then the
-   rehearsal's second half, with a model; the person's own run with a model on a fresh project; a first tagged version.
+   harness cannot read there is not refused); names and extents from the compiler's own reading (a first trial was right).
+   Then the rehearsal's second half, with a model; the person's own run with a model on a fresh project; a first tagged version.
 2. **The cockpit, small** (gates `q66` to `q68`, "Known"): a piece's Rust replaced from a terminal while the run waits to write;
    the end screen after a write over a difference; an ended chat's pause; Esc while the first steps' accept runs does not stop
    after it; one confirmed in the box that cannot start gives no reason. Older: `harness run` lets a report stand that marks a
