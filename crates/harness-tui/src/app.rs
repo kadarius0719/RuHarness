@@ -13,6 +13,7 @@
 //! The chat (docs/CHAT-PANE-DESIGN.md) is a third pane: its requests are
 //! the cockpit's own acts, confirmed in the same armed dialog ([`asks`]).
 
+pub mod accept;
 mod adopt_offer;
 pub mod asks;
 pub mod both_programs_acts;
@@ -565,6 +566,9 @@ pub struct Pending {
     pub chat: Option<Box<asks::ChatTag>>,
     /// Text the command reads on its stdin (the features Edit's save).
     pub stdin: Option<String>,
+    /// An accept: what the person said and saw of it. Its box and `t` go back
+    /// with it to where accepts are made ([`accept`]).
+    pub accept: Option<Box<accept::Ask>>,
 }
 
 impl Pending {
@@ -579,7 +583,7 @@ impl Pending {
 }
 
 /// What the event loop must do after a key.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     /// Nothing.
     None,
@@ -587,8 +591,10 @@ pub enum Command {
     Quit,
     /// Interrupt the running command, wait ≤ 1 s, leave.
     CancelAndQuit,
-    /// Spawn a confirmed act.
+    /// Spawn a confirmed act. Never a `project accept`.
     Spawn(Pending),
+    /// Spawn a `project accept`.
+    Accept(accept::Accepting),
     /// `/bin/kill -INT` the running command's group.
     Cancel,
     /// Re-read the ledger.
@@ -888,8 +894,8 @@ pub enum Mode {
         input: String,
         /// The program or library accepted.
         id: String,
-        /// Its `--keep` picks.
-        keeps: Vec<String>,
+        /// What was said of it so far.
+        ask: Box<accept::Ask>,
     },
 }
 
@@ -1501,16 +1507,14 @@ fn os(s: impl Into<OsString>) -> OsString {
     s.into()
 }
 
-/// The argv `pending` is spawned with: as confirmed, but a project accept
-/// with the events stream on (`--json` after the harness), so its trial is
-/// read from its `whole-program-trial` event; the command the dialog
-/// shows, and the one offered again, stay the person's own.
-pub fn spawn_argv(pending: &Pending) -> Vec<OsString> {
-    let mut argv = pending.argv.clone();
-    if pending.act == Act::ProjectAccept && argv.len() > 1 && argv[1] != "--json" {
-        argv.insert(1, OsString::from("--json"));
+/// The argv `pending` is spawned with: as confirmed. `Err` for a `project
+/// accept`, which starts only as an [`accept::Accepting`]: one kept from
+/// before would go by what was read before.
+pub fn spawn_argv(pending: &Pending) -> Result<Vec<OsString>, String> {
+    match pending.act {
+        Act::ProjectAccept => Err("an accept starts only by what was just read".into()),
+        _ => Ok(pending.argv.clone()),
     }
-    argv
 }
 
 /// A POSIX-shell-quoted rendering of an argv, for display only.
@@ -3419,6 +3423,7 @@ impl App {
         };
         let pending = |argv, label: String, unit: Option<&str>, attempt: Option<&str>| Pending {
             stdin: None,
+            accept: None,
             act,
             argv,
             label,
@@ -3786,6 +3791,7 @@ impl App {
         }
         Ok(Pending {
             stdin: None,
+            accept: None,
             act: Act::HandEdit,
             argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
             label: format!("Record the hand edit of {unit}"),
@@ -5201,6 +5207,12 @@ impl App {
             }
         }
         match (confirm.purpose, choice) {
+            (
+                Purpose::Act(Pending {
+                    accept: Some(ask), ..
+                }),
+                Choice::Run | Choice::Record,
+            ) => self.accept_said(*ask),
             (Purpose::Act(p), Choice::Run | Choice::Record) => match self.confirm_gate(&p) {
                 Ok(()) => Command::Spawn(p),
                 // A Re-check offered again whose crate changed: it can never
@@ -5797,17 +5809,11 @@ impl App {
                 Command::None
             }
             Action::Project(act) => {
-                self.ask_project(*act, "", Vec::new(), None);
+                self.ask_project(*act);
                 Command::None
             }
-            Action::AcceptProgram { id, run_name } => {
-                self.start_accept(id, *run_name);
-                Command::None
-            }
-            Action::Keep(index) => {
-                self.keep_chosen(index);
-                Command::None
-            }
+            Action::AcceptProgram { id, run_name } => self.start_accept(id, *run_name),
+            Action::Keep(row) => self.keep_chosen(row),
             Action::OpenTool(id) => match self.switch_refusal() {
                 Some(why) => {
                     self.notice = notice(format!("Open tool {id}: {why}"));
@@ -8061,19 +8067,12 @@ impl App {
                 return self.on_program_field_key(key, field, input, problem);
             }
             Mode::Typed(t) => return self.on_typed_key(key, *t, now),
-            Mode::RunName {
-                mut input,
-                id,
-                keeps,
-            } => {
+            Mode::RunName { mut input, id, ask } => {
                 match key.code {
                     KeyCode::Esc => self.notice = notice(format!("Accept {id}: not run")),
                     _ if ctrl_c => self.notice = notice(format!("Accept {id}: not run")),
-                    KeyCode::Enter if input.is_empty() => {
-                        self.ask_project(crate::project::Act::Accept, &id, keeps, None)
-                    }
-                    KeyCode::Enter if crate::project::is_run_name(&input) => {
-                        self.ask_project(crate::project::Act::Accept, &id, keeps, Some(input))
+                    KeyCode::Enter if input.is_empty() || crate::project::is_run_name(&input) => {
+                        return self.accept_said(ask.named(input));
                     }
                     KeyCode::Enter => {
                         self.notice = notice(format!(
@@ -8081,19 +8080,19 @@ impl App {
                              characters, not starting with `-` or `.`",
                             crate::project::MAX_RUN_NAME
                         ));
-                        self.mode = Mode::RunName { input, id, keeps };
+                        self.mode = Mode::RunName { input, id, ask };
                     }
                     KeyCode::Backspace => {
                         input.pop();
-                        self.mode = Mode::RunName { input, id, keeps };
+                        self.mode = Mode::RunName { input, id, ask };
                     }
                     KeyCode::Char(c) if plain && !c.is_control() => {
                         if input.len() < crate::project::MAX_RUN_NAME {
                             input.push(c);
                         }
-                        self.mode = Mode::RunName { input, id, keeps };
+                        self.mode = Mode::RunName { input, id, ask };
                     }
-                    _ => self.mode = Mode::RunName { input, id, keeps },
+                    _ => self.mode = Mode::RunName { input, id, ask },
                 }
                 return Command::None;
             }
@@ -8219,7 +8218,7 @@ impl App {
             KeyCode::Char('s') if matches!(self.mode, Mode::Normal) => self.start_open(self.now),
             KeyCode::Char('g') => return Command::Reload,
             KeyCode::Char('t') => match self.try_again.clone() {
-                Some(p) if !self.running => self.ask(p),
+                Some(p) if !self.running => return self.try_it_again(p),
                 Some(_) => self.notice = notice("a command is running (one at a time)"),
                 None => self.notice = notice("nothing to try again"),
             },
@@ -10240,6 +10239,7 @@ pub(crate) mod tests {
     fn pending(argv: Vec<OsString>, act: Act) -> Pending {
         Pending {
             stdin: None,
+            accept: None,
             act,
             argv,
             label: act.label().into(),

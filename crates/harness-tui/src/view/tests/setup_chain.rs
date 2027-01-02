@@ -64,6 +64,7 @@ pub(super) fn accept_ended(app: &mut App, root: &Path, code: i32, chat: bool) {
         shown_digest: None,
         chat: None,
         stdin: None,
+        accept: None,
     };
     if chat {
         p.chat = Some(Box::new(crate::app::asks::ChatTag {
@@ -169,6 +170,7 @@ fn the_accepts_words_stay_in_the_details_after_the_chain() {
             shown_digest: None,
             chat: None,
             stdin: None,
+            accept: None,
         };
         app.on_spawned(&accept);
         let trial_words = "project accept t-unlzg: run on the three sample files with no flags, \
@@ -474,6 +476,7 @@ fn while_the_map_runs_the_next_line_says_so() {
         shown_digest: None,
         chat: None,
         stdin: None,
+        accept: None,
     };
     app.on_spawned(&p);
     let screen = text(&render(&mut app, 80, 24));
@@ -524,6 +527,7 @@ fn bogus_accept_ended(app: &mut App, root: &Path) {
         shown_digest: None,
         chat: None,
         stdin: None,
+        accept: None,
     };
     app.on_spawned(&p);
     let run = |s: &str| format!(r#"{{"sample":"{s}","ended":"well","stdout_bytes":0}}"#);

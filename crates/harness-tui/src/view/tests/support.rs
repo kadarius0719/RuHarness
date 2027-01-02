@@ -1131,8 +1131,17 @@ pub(crate) fn keep_answer(
     id: &str,
     why: &str,
 ) -> (String, harness_core::not_judged::Answer) {
-    let ledger = harness_core::ledger::Ledger::new(&app.config.target);
-    let dir = harness_core::attempts::attempt_dir(&ledger, unit, id);
+    keep_answer_in(&app.config.ledger(), unit, id, why)
+}
+
+/// [`keep_answer`], of the tool whose ledger that is.
+pub(crate) fn keep_answer_in(
+    ledger: &harness_core::ledger::Ledger,
+    unit: &str,
+    id: &str,
+    why: &str,
+) -> (String, harness_core::not_judged::Answer) {
+    let dir = harness_core::attempts::attempt_dir(ledger, unit, id);
     let mut record = harness_core::attempts::AttemptRecord::load(&dir).unwrap();
     let request = harness_core::traits::CompletionRequest {
         model: record.model.clone(),
@@ -1154,7 +1163,7 @@ pub(crate) fn keep_answer(
     let answer = serde_json::json!({
         "text": text, "input_tokens": 0, "output_tokens": 0, "stop_reason": "end_turn"
     });
-    let traces = harness_core::waiting::traces_dir(&ledger, &record);
+    let traces = harness_core::waiting::traces_dir(ledger, &record);
     std::fs::create_dir_all(&traces).unwrap();
     let request = serde_json::to_string(&request).unwrap();
     std::fs::write(traces.join(format!("{key}.request.json")), request).unwrap();

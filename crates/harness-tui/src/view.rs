@@ -8261,6 +8261,9 @@ pub(crate) mod tests {
     use std::time::Instant;
     pub(crate) use support::*;
 
+    /// Every way an accept starts, against every change another terminal
+    /// makes meanwhile (2027-01-01).
+    mod accept_ways;
     /// Tries and test programs the chat answers, or that wait for their
     /// answer.
     mod answers;

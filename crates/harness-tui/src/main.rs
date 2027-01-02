@@ -1030,25 +1030,33 @@ fn run(
                 break;
             }
             // Nothing starts once the signal path owns the process.
-            Command::Spawn(_) if GUARD.dying() => park(),
-            Command::Spawn(pending) => match Running::spawn_with_input(
-                harness_tui::app::spawn_argv(&pending),
-                slot.clone(),
+            Command::Spawn(_) | Command::Accept(_) if GUARD.dying() => park(),
+            Command::Spawn(pending) => {
                 // A chat's answer rides on the command's stdin, never a
                 // file (docs/CHAT-PANE-DESIGN.md §3.4).
-                pending
-                    .chat
-                    .as_ref()
+                let input = (pending.chat.as_ref())
                     .and_then(|c| c.answer.clone())
                     .or_else(|| pending.stdin.clone())
-                    .map(String::into_bytes),
-            ) {
-                Ok(r) => {
-                    app.on_spawned(&pending);
-                    running = Some(r);
+                    .map(String::into_bytes);
+                match harness_tui::app::spawn_argv(&pending).and_then(|argv| {
+                    Running::spawn_with_input(argv, slot.clone(), input).map_err(|e| e.to_string())
+                }) {
+                    Ok(r) => {
+                        app.on_spawned(&pending);
+                        running = Some(r);
+                    }
+                    Err(why) => app.on_spawn_failed(pending, &why),
                 }
-                Err(e) => app.on_spawn_failed(pending, &e.to_string()),
-            },
+            }
+            Command::Accept(accepting) => {
+                match Running::spawn_with_input(accepting.argv(), slot.clone(), None) {
+                    Ok(r) => {
+                        app.on_spawned(&accepting);
+                        running = Some(r);
+                    }
+                    Err(e) => app.on_spawn_failed(accepting.into_pending(), &e.to_string()),
+                }
+            }
             Command::Cancel => {
                 if let Some(r) = running.as_mut() {
                     match r.interrupt() {

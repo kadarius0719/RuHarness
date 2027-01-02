@@ -6,6 +6,7 @@
 
 use super::start_how_run::{dialog_open_of, event_of, ASKED};
 use super::start_screen::{screen, up};
+use super::support::keep_answer_in;
 use super::unread::{lands, Mistake};
 use super::*;
 use crate::app::asks::tests::{finished_rust_try, press, MODEL};
@@ -126,7 +127,7 @@ fn refused(app: &mut App, what: &str) -> String {
 /// Enter runs the accept: its argv.
 fn runs(app: &mut App) -> Vec<String> {
     match later(app, KeyCode::Enter) {
-        Command::Spawn(p) => strs(&p.argv),
+        Command::Accept(p) => strs(&p.argv),
         other => panic!("no accept: {other:?} {:?} {:?}", app.mode, app.notice),
     }
 }
@@ -211,7 +212,7 @@ fn typed_and_run(app: &mut App, flags: &str) -> Vec<String> {
     for c in flags.chars() {
         later(app, KeyCode::Char(c));
     }
-    let Command::Spawn(p) = later(app, KeyCode::Enter) else {
+    let Command::Accept(p) = later(app, KeyCode::Enter) else {
         panic!("no accept: {:?} {:?}", app.mode, app.notice)
     };
     assert_eq!(p.act, Act::ProjectAccept);
@@ -325,7 +326,7 @@ fn the_dialog_starts_with_the_flags_the_file_holds() {
     let item = app.menu_items().into_iter().find(|i| i.action == run);
     app.choose(&item.expect("its item"));
     assert_eq!(line(&app), "-k -c");
-    let Command::Spawn(p) = later(&mut app, KeyCode::Enter) else {
+    let Command::Accept(p) = later(&mut app, KeyCode::Enter) else {
         panic!("no accept: {:?}", app.mode)
     };
     assert_eq!(strs(&p.argv).last().unwrap(), "--run-with=-k -c");
@@ -358,7 +359,7 @@ fn enter_never_erases_flags_said_while_it_was_open() {
     let s = words(&screen(&mut app, "changed under what was typed"));
     assert!(s.contains("was changed elsewhere"), "{s}");
     assert!(s.contains("Its whole-program check is off"), "{s}");
-    let Command::Spawn(p) = later(&mut app, KeyCode::Enter) else {
+    let Command::Accept(p) = later(&mut app, KeyCode::Enter) else {
         panic!("no accept: {:?}", app.mode)
     };
     assert_eq!(strs(&p.argv).last().unwrap(), "--run-with=-ck");
@@ -516,12 +517,11 @@ fn every_way_in_knows_the_same() {
             // The screen's own.
             shown: _,
             chat_wanted: _,
-            pick: _,
             just_accepted: _,
         } = p;
         assert_eq!(runs[LZG_TOOL].run_name, "other");
         assert_eq!(runs[LZG_TOOL].flags, Some(vec!["-c".to_string()]));
-        assert_eq!(progress[LZG_TOOL].questions, 1);
+        assert_eq!(progress[LZG_TOOL].waits, ["u-encode"]);
         assert_eq!(p.map().unwrap().get(LZG_TOOL).unwrap().held.len(), 1);
         format!("{map:?} {tools:?} {advice:?} {labels:?} {config_newer} {progress:?} {runs:?}")
     };
@@ -981,4 +981,64 @@ fn the_changed_line_goes_with_the_next_key() {
         types(&mut app);
         assert!(!screen(&mut app, what).contains(said), "{what}");
     }
+}
+
+/// The reader of 2027-01-01: an answer the judge could not rule on is kept, and
+/// another try is accepted later. Nothing of it waits, so Enter runs.
+#[test]
+fn a_try_that_was_settled_refuses_nothing() {
+    let (_dir, _chat, mut app) = open("run-elsewhere-settled");
+    a_try(&app, false, "in-progress");
+    keep_answer_in(&app.config.ledger(), "u-encode", "a-0000000000e1", "seen");
+    let mut later_try = finished_rust_try("u-encode", "a-0000000000e2");
+    (later_try.promoted, later_try.step) = (true, 9);
+    let dir =
+        harness_core::attempts::attempt_dir(&app.config.ledger(), "u-encode", "a-0000000000e2");
+    std::fs::create_dir_all(&dir).unwrap();
+    later_try.store(&dir).unwrap();
+    from_the_menu(&mut app);
+    assert_eq!(runs(&mut app).last().unwrap(), "--run-with=");
+}
+
+/// The file chosen is gone and its menu is open; the program is accepted
+/// elsewhere with other flags: the menu's end runs nothing over them, and the
+/// dialog shows them.
+#[test]
+fn flags_given_while_a_file_is_chosen_are_not_erased() {
+    let (dir, _chat, mut app) = open("run-elsewhere-menu");
+    chosen_on_disk(&app, MINI);
+    map_asks(&dir.0, &[A_THIRD, DECODE]);
+    from_the_menu(&mut app);
+    assert_eq!(later(&mut app, KeyCode::Enter), Command::None);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("not asked: {:?} {:?}", app.mode, app.notice)
+    };
+    let row = m.items[1].clone();
+    accepted_on_disk(&app, "lzg", Some(&["-c"]));
+    assert_eq!(app.choose(&row), Command::None);
+    assert!(matches!(app.mode, Mode::Typed(_)), "{:?}", app.mode);
+    assert_eq!(line(&app), "-c");
+    let s = words(&screen(&mut app, "accepted elsewhere under the menu"));
+    assert!(s.contains("was changed elsewhere"), "{s}");
+}
+
+/// The same menu, the map made again under it and read: the row chosen keeps
+/// the file it showed or is asked anew, never another file.
+#[test]
+fn a_row_keeps_the_file_it_showed() {
+    let (dir, _chat, mut app) = open("run-elsewhere-row");
+    chosen_on_disk(&app, MINI);
+    map_asks(&dir.0, &[A_THIRD, DECODE]);
+    from_the_menu(&mut app);
+    assert_eq!(later(&mut app, KeyCode::Enter), Command::None);
+    let Mode::Menu(m) = &app.mode else {
+        panic!("not asked: {:?} {:?}", app.mode, app.notice)
+    };
+    let row = m.items[1].clone();
+    assert!(row.label.contains(DECODE), "{}", row.label);
+    map_asks(&dir.0, &[DECODE, A_THIRD]);
+    lands(&mut app);
+    app.choose(&row);
+    let argv = crate::app::tests::dialog_argv(&app);
+    assert!(argv.contains(&format!("d1={DECODE}")), "{argv:?}");
 }

@@ -20,6 +20,7 @@
 //! built, anything else the Next step asks) ends it: the screen then shows
 //! that one thing, and Space there goes on.
 
+use super::super::accept::{Ask, Saw, Way};
 use super::super::setup::Setup;
 use super::super::{Act, App, Command, Mode};
 use crate::menu::Action;
@@ -246,12 +247,12 @@ impl App {
             c.check = false;
             let p = self
                 .act_argv(Act::CheckUp, None, None, None)
-                .and_then(|p| self.confirm_gate(&p).map(|()| p));
+                .and_then(|p| self.confirm_gate(&p).map(|()| Command::Spawn(p)));
             return self.start_chain_spawn(c, Act::CheckUp, p);
         }
         // A program the person took.
         if let Some(id) = c.take.take() {
-            let p = self.start_accept_pending(&id);
+            let p = self.start_first_accept(&id);
             return self.start_chain_spawn(c, Act::ProjectAccept, p);
         }
         if self.in_project_view() {
@@ -276,7 +277,7 @@ impl App {
                         && self.start_programs() == [id.clone()]
                         && self.start_can_accept(&id) =>
                 {
-                    let p = self.start_accept_pending(&id);
+                    let p = self.start_first_accept(&id);
                     return self.start_chain_spawn(c, Act::ProjectAccept, p);
                 }
                 Some(Action::OpenTool(id)) if !c.opened => {
@@ -301,18 +302,15 @@ impl App {
     }
 
     /// Hand `p` (for `act`) to the loop, or stop the chain at that step
-    /// with the refusal's words.
-    fn start_chain_spawn(
-        &mut self,
-        mut c: Chain,
-        act: Act,
-        p: Result<super::super::Pending, String>,
-    ) -> Command {
+    /// with the refusal's words. What the person is asked first holds it.
+    fn start_chain_spawn(&mut self, mut c: Chain, act: Act, p: Result<Command, String>) -> Command {
         match p {
-            Ok(p) => {
-                c.handed = Some(act);
+            Ok(command) => {
+                if command != Command::None {
+                    c.handed = Some(act);
+                }
                 self.start.chain = Some(c);
-                Command::Spawn(p)
+                command
             }
             Err(why) => {
                 let (at, station) = step_words(act);
@@ -328,37 +326,17 @@ impl App {
     }
 
     /// The map, as the project view's Map runs it.
-    fn start_map_pending(&mut self) -> Result<super::super::Pending, String> {
-        let words = project::argv(
-            project::Act::Map,
-            &self.config.target,
-            self.project_map(),
-            "",
-            &[],
-            None,
-        );
+    fn start_map_pending(&mut self) -> Result<Command, String> {
+        let words = project::map_argv(&self.config.target);
         let p = self.project_pending(Act::ProjectMap, "Map the project".into(), None, words)?;
-        self.confirm_gate(&p).map(|()| p)
+        self.confirm_gate(&p).map(|()| Command::Spawn(p))
     }
 
-    /// Program `id`'s Accept, as the project view's Accept runs it (no
-    /// choice held, no run name).
-    fn start_accept_pending(&mut self, id: &str) -> Result<super::super::Pending, String> {
-        let words = project::argv(
-            project::Act::Accept,
-            &self.config.target,
-            self.project_map(),
-            id,
-            &[],
-            None,
-        );
-        let p = self.project_pending(
-            Act::ProjectAccept,
-            format!("Accept {id}"),
-            Some(id.to_string()),
-            words,
-        )?;
-        self.confirm_gate(&p).map(|()| p)
+    /// Program `id`'s Accept, with no box: the Space that began the first steps
+    /// allowed it. That screen offers only programs nobody accepted: where the
+    /// project is no longer as it said, the person is asked.
+    fn start_first_accept(&mut self, id: &str) -> Result<Command, String> {
+        self.accept(Ask::new(Way::FirstSteps, id, Saw::Tool(None)))
     }
 
     /// Program `id` can be accepted by the chain, with no decision to make:
@@ -393,7 +371,7 @@ impl App {
             self.start_chain_begin(false, Some(id));
         } else {
             self.start_chain_begin(false, None);
-            self.start_accept(&id, false);
+            return self.start_accept(&id, false);
         }
         Command::None
     }

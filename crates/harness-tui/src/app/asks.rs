@@ -1218,6 +1218,7 @@ impl App {
         }
         Ok(Pending {
             stdin: None,
+            accept: None,
             act: Act::Migrate,
             argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
             label: format!("Migrate {unit} (asked in chat)"),
@@ -1305,6 +1306,7 @@ impl App {
         }
         let pending = |argv: Vec<OsString>, label: String| Pending {
             stdin: None,
+            accept: None,
             act: Act::GenDriver,
             argv,
             label,
@@ -1437,6 +1439,7 @@ impl App {
         let rest = self.retry_rest(unit, &a.record);
         Ok(Pending {
             stdin: None,
+            accept: None,
             act: Act::Retry,
             argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
             label: format!("Retry {} (asked in chat)", short_id(attempt)),
@@ -1617,6 +1620,7 @@ impl App {
         rest.push(os(format!("--answer-key={key}")));
         Ok(Pending {
             stdin: None,
+            accept: None,
             act: Act::Continue,
             argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
             label: format!("Continue {} (asked in chat)", short_id(attempt)),
@@ -2746,10 +2750,7 @@ impl App {
                 Command::None
             }
             "t" => match self.try_again.clone() {
-                Some(p) if !self.running => {
-                    self.ask(p);
-                    Command::None
-                }
+                Some(p) if !self.running => self.try_it_again(p),
                 _ => {
                     self.say("nothing to try again");
                     Command::None

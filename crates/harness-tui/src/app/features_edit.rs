@@ -933,6 +933,7 @@ impl App {
             shown_digest: None,
             chat: None,
             stdin: Some(text.to_string()),
+            accept: None,
         })
     }
 

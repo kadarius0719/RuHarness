@@ -134,12 +134,8 @@ fn accept_ran(app: &mut App, argv: &[&str], trial: &str) {
         shown_digest: None,
         chat: None,
         stdin: None,
+        accept: None,
     };
-    // Spawned with the events stream on; shown and offered again without.
-    assert_eq!(
-        crate::app::spawn_argv(&p)[..2],
-        [OsString::from(HARNESS), OsString::from("--json")]
-    );
     app.on_spawned(&p);
     for line in [
         r#"{"k":"header","schema":"ruharness-events","schema_version":1}"#.to_string(),
@@ -254,10 +250,12 @@ fn after_an_accept_with_the_check_off_the_next_step_asks_how_it_is_run() {
     let box80 = drawn(&mut app);
     show("the run dialog, with flags typed, at 80 columns", &box80);
     assert!(box80.contains("Flags: -d▏"), "{box80}");
-    let Command::Spawn(p) = later(&mut app, KeyCode::Enter) else {
+    let Command::Accept(p) = later(&mut app, KeyCode::Enter) else {
         panic!("no spawn: {:?} {:?}", app.mode, app.notice)
     };
     assert_eq!(p.act, Act::ProjectAccept);
+    // Spawned with the events stream on; shown and offered again without.
+    assert_eq!(strs(&p.argv())[..3], [HARNESS, "--json", "project"]);
     // Made anew from the configuration: the file chosen by its path, never by
     // the number that accept gave it.
     let want = [
@@ -451,7 +449,7 @@ fn after_a_restart_the_accept_again_keeps_the_picks_and_the_run_name() {
     for _ in 0.."-c input.txt".len() {
         later(&mut app, KeyCode::Backspace);
     }
-    let Command::Spawn(p) = later(&mut app, KeyCode::Enter) else {
+    let Command::Accept(p) = later(&mut app, KeyCode::Enter) else {
         panic!("no spawn: {:?} {:?}", app.mode, app.notice)
     };
     assert_eq!(

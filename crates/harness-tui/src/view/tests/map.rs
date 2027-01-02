@@ -266,7 +266,10 @@ fn no_act_or_item_lacks_a_line() {
             },
             "Accept it under a run name of your own…",
         ),
-        (Action::Keep("1".into()), "1  src/a.c"),
+        (
+            Action::Keep(Box::new(crate::app::accept::tests::a_row("src/a.c"))),
+            "1  src/a.c",
+        ),
         (Action::OpenTool("t".into()), "Open tool t"),
         (Action::BackToProject, "Back to the project view"),
         (

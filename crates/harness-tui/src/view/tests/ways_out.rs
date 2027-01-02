@@ -451,6 +451,7 @@ fn an_answer_cut_short_says_what_to_raise_on_the_card() {
         shown_digest: None,
         chat: None,
         stdin: None,
+        accept: None,
     };
     app.on_spawned(&p);
     for line in [

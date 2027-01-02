@@ -81,8 +81,8 @@ pub enum Action {
         /// Ask for a run name of the person's.
         run_name: bool,
     },
-    /// Accept's picker: keep this definer (its index).
-    Keep(String),
+    /// Accept's picker: keep the file this row shows.
+    Keep(Box<crate::app::accept::KeepRow>),
     /// Read an accepted tool and open it.
     OpenTool(String),
     /// From a tool's screen, back to the Project view.
@@ -673,14 +673,15 @@ impl App {
         }
         if act == Act::ProjectAccept {
             let id = unit?;
-            let open = (self.project.as_ref())
-                .and_then(|p| p.progress.get(id))
-                .is_some_and(|p| p.questions > 0);
-            return open.then(|| {
+            let tool = self.project.as_ref()?.progress.get(id)?;
+            if let Some(why) = &tool.unread {
+                return Some(format!("tool {id} cannot be read: {why}"));
+            }
+            return tool.waits.first().map(|piece| {
                 format!(
-                    "tool {id} has a question open — accepting it again would leave its answer \
-                     without a home; open the tool and answer it first, or drop its waiting try \
-                     there"
+                    "tool {id} has a question open, on {piece} — accepting it again would leave \
+                     its answer without a home; open the tool and answer it first, or drop its \
+                     waiting try there"
                 )
             });
         }

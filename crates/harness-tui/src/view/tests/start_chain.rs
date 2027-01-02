@@ -47,6 +47,7 @@ fn step(app: &mut App) -> Pending {
     assert!(matches!(app.mode, Mode::Normal), "a dialog: {:?}", app.mode);
     match cmd {
         Command::Spawn(p) => p,
+        Command::Accept(a) => a.into_pending(),
         other => panic!("nothing spawned: {other:?} {:?}", app.notice),
     }
 }

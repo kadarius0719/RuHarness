@@ -116,6 +116,7 @@ fn a_program_that_builds_as_it_is_is_accepted_at_once() {
     let mut spawned: Vec<crate::app::Act> = Vec::new();
     let mut run = |app: &mut App, cmd: Command| match cmd {
         Command::Spawn(p) => spawned.push(p.act),
+        Command::Accept(a) => spawned.push(a.act),
         other => panic!("nothing ran: {other:?} {:?} {:?}", app.mode, app.notice),
     };
     // Press 1 and 2: Map the project, confirmed.
@@ -200,7 +201,7 @@ fn a_program_that_builds_as_it_is_is_accepted_at_once() {
     // Press 4: y runs the accept.
     arm(&mut app);
     let cmd = key(&mut app, 'y');
-    let Command::Spawn(p) = &cmd else {
+    let Command::Accept(p) = &cmd else {
         panic!("no spawn: {cmd:?}")
     };
     assert_eq!(strs(&p.argv)[..4], [HARNESS, "project", "accept", "t-lzg"]);

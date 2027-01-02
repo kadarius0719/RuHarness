@@ -8,10 +8,10 @@
 //! stays as typed. The screen names neither the command nor a file of
 //! ours.
 
-use super::project_view::{Again, OpenNow, Pick};
+use super::accept::Ask;
+use super::project_view::OpenNow;
 use super::{notice, Act, App, Command, LoadWhy, Mode, Pending};
 use crate::project;
-use harness_core::config::Pick as Chosen;
 use harness_oracle::projectmap::{accept, config};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::ffi::OsString;
@@ -407,7 +407,7 @@ pub use crate::model::run_step;
 /// The run dialog's refusal of `input`, in screen words, by the
 /// whole-program check's own rule ([`accept::run_with_flags`]): `None`
 /// when the flags are taken.
-fn run_with_problem(input: &str) -> Option<String> {
+pub(super) fn run_with_problem(input: &str) -> Option<String> {
     accept::run_with_flags(input).err()?;
     let words = accept::flag_words(input);
     if let Some(bad) = words.iter().find(|w| accept::run_with_flags(w).is_err()) {
@@ -445,22 +445,6 @@ fn line_of(flags: Option<&Vec<String>>) -> String {
     flags.map(|f| f.join(" ")).unwrap_or_default()
 }
 
-/// The accept again of the run dialog: what its picks come to on the map as it
-/// is now.
-#[derive(Debug, Default)]
-struct Keeps {
-    /// The `--keep set=path` of each file the person chose.
-    keeps: Vec<String>,
-    /// Their indexes in this map.
-    kept: Vec<String>,
-    /// The sets they answer.
-    asked: Vec<String>,
-    /// The files chosen before that no set offers any more.
-    gone: Vec<String>,
-    /// A set they do not answer is there to ask about.
-    open: bool,
-}
-
 /// What the run dialog says when how the program is run was changed under it.
 pub const MOVED: &str = "How it is run was changed elsewhere while this was open. Look again, \
                          then press Enter.";
@@ -477,36 +461,6 @@ pub struct TypedText {
     pub hint: String,
     /// The keys, as the bottom row says them.
     pub keys: String,
-}
-
-/// What Enter in the run dialog came to.
-enum Decided {
-    /// The accept runs.
-    Run(Box<Pending>),
-    /// The person chooses a file again first.
-    Choose(Pick),
-}
-
-/// The file of `chosen` the person chose from the files of `h`, and that file
-/// there: of the choices whose file is one of them, the one made between the
-/// most of these files. None when two such choices kept different ones: which
-/// is this set's is then the person's to say.
-fn chosen_of<'c, 'h>(
-    chosen: &[&'c Chosen],
-    h: &'h project::HeldSet,
-) -> Option<(&'c Chosen, &'h (String, String))> {
-    let here = |path: &String| h.definers.iter().find(|(_, d)| d == path);
-    let shared = |p: &Chosen| p.definers.iter().filter(|d| here(d).is_some()).count();
-    let mut of: Vec<&Chosen> = (chosen.iter().copied())
-        .filter(|p| here(&p.keep).is_some())
-        .collect();
-    let most = of.iter().map(|p| shared(p)).max()?;
-    of.retain(|p| shared(p) == most);
-    let first = *of.first()?;
-    if of.iter().any(|p| p.keep != first.keep) {
-        return None;
-    }
-    Some((first, here(&first.keep)?))
 }
 
 impl App {
@@ -581,16 +535,35 @@ impl App {
     /// brings ([`OpenNow`]), every file of it checked first as every read's
     /// are. Something new is followed by a read of the whole, so that the
     /// pieces say it too. `Err` leaves what is known.
-    fn read_program(&mut self, id: &str) -> Result<(), String> {
+    pub(super) fn read_program(&mut self, id: &str) -> Result<(), String> {
         let root = self.config.target.clone();
         crate::preflight::preflight_tool(&root, Some(id))?;
         if self.takes(OpenNow::read(&root, id)?) {
-            match self.in_project_view() {
-                true => self.reload_project(),
-                false => self.request_load(LoadWhy::Tick),
-            }
+            self.read_whole_too();
         }
         Ok(())
+    }
+
+    /// Something new was found: the whole is read after it.
+    pub(super) fn read_whole_too(&mut self) {
+        match self.in_project_view() {
+            true => self.reload_project(),
+            false => self.request_load(LoadWhy::Tick),
+        }
+    }
+
+    /// The run dialog of `id` open again over its line `typed`, which was typed
+    /// when the program was run with `from`: it says what holds now.
+    pub(super) fn run_dialog_again(&mut self, id: &str, typed: String, from: Option<Vec<String>>) {
+        self.mode = Mode::Typed(Box::new(Typed {
+            asked: Asked::RunWith(id.to_string()),
+            input: typed,
+            problem: None,
+            opened: self.now,
+            moved: false,
+            from,
+        }));
+        self.typed_moved();
     }
 
     /// The run dialog goes by what is known now. When how its program is run
@@ -866,151 +839,25 @@ impl App {
     pub(super) fn build_pending(&self, input: &str) -> Result<Pending, String> {
         let words = accept::flag_words(input);
         config::check_flags(&self.config.target, &words)?;
-        let mut argv = project::argv(
-            project::Act::Map,
-            &self.config.target,
-            self.project_map(),
-            "",
-            &[],
-            None,
-        );
+        let mut argv = project::map_argv(&self.config.target);
         argv.extend(["--flags".to_string(), words.join(" ")]);
         self.project_pending(Act::ProjectMap, "Map the project".into(), None, argv)
     }
 
-    /// Enter in the run dialog `t` of program `id`: it reads, then decides by
-    /// what that read brought. Flags said elsewhere meanwhile are shown, and
-    /// nothing runs; what refuses an accept is what holds now; a file the
-    /// person chose that is no longer there to choose is asked about again.
+    /// Enter in the run dialog `t` of program `id`: the program is accepted
+    /// again with what was typed ([`App::accept`]). A refusal is said under the
+    /// line; flags said elsewhere meanwhile are shown, and nothing runs.
     fn run_with_enter(&mut self, id: &str, mut t: Typed) -> Command {
+        let ask = Ask::run_with(id, &t.input, t.from.clone());
+        // Open still while it is decided: nothing that is read meanwhile goes by
+        // a screen with no dialog.
         self.mode = Mode::Typed(Box::new(t.clone()));
-        let read = self.read_program(id);
-        if read.is_ok() && self.typed_moved() {
-            return Command::None;
-        }
-        let decided = match read {
-            Err(why) => {
-                // The screens say it too, once it is read as they read it.
-                self.request_load(LoadWhy::Tick);
-                Err(format!(
-                    "the project cannot be read: {}",
-                    self.reason_line(&why)
-                ))
-            }
-            Ok(()) => self.run_with_decided(id, &t.input),
-        };
-        match decided {
-            Ok(Decided::Run(p)) => {
-                self.mode = Mode::Normal;
-                Command::Spawn(*p)
-            }
-            Ok(Decided::Choose(pick)) => {
-                self.mode = Mode::Normal;
-                self.choose_again(pick);
-                Command::None
-            }
-            Err(why) => {
-                t.problem = Some(why);
-                t.moved = false;
-                self.mode = Mode::Typed(Box::new(t));
-                Command::None
-            }
-        }
-    }
-
-    /// What Enter does with the flags `input` for program `id`, by what was
-    /// just read.
-    fn run_with_decided(&mut self, id: &str, input: &str) -> Result<Decided, String> {
-        if let Some(why) = run_with_problem(input) {
-            return Err(why);
-        }
-        // Nothing is chosen from a map that cannot be read.
-        if let Some(Err(why)) = self.project.as_ref().map(|p| &p.map) {
-            return Err(why.clone());
-        }
-        let run = self.tool_run(id);
-        let run_name = run.as_ref().map(|r| r.run_name.clone()).unwrap_or_default();
-        let found = self.keeps_of(id, run.as_ref());
-        let flags = accept::flag_words(input).join(" ");
-        let p = self.accept_again(id, &found.keeps, &run_name, &flags)?;
-        self.confirm_gate(&p)?;
-        if found.gone.is_empty() {
-            return Ok(Decided::Run(Box::new(p)));
-        }
-        if !found.open {
-            return Err(format!(
-                "{} The project's map has no such choice to make now: accept the program again from \
-                 the project view, then say how it is run",
-                super::project_view::gone_words(&found.gone)
-            ));
-        }
-        Ok(Decided::Choose(Pick {
-            id: id.to_string(),
-            kept: found.kept,
-            asked: found.asked,
-            keeps: found.keeps,
-            run_name: false,
-            again: Some(Again {
-                flags,
-                run_name,
-                gone: found.gone,
-            }),
-        }))
-    }
-
-    /// Accept `id` again, run with `flags` under `run_name`, the files the
-    /// person chose by their paths (`keeps`): made anew each time, from the
-    /// configuration and the map as they are.
-    pub(super) fn accept_again(
-        &self,
-        id: &str,
-        keeps: &[String],
-        run_name: &str,
-        flags: &str,
-    ) -> Result<Pending, String> {
-        let mut words = project::argv(
-            project::Act::Accept,
-            &self.config.target,
-            self.project_map(),
-            id,
-            keeps,
-            Some(run_name).filter(|n| !n.is_empty()),
-        );
-        words.push(format!("--run-with={flags}"));
-        let unit = Some(id.to_string());
-        self.project_pending(Act::ProjectAccept, format!("Accept {id}"), unit, words)
-    }
-
-    /// What the files the person chose come to on the map as it is now: each
-    /// set it asks about is answered with the one they chose from it
-    /// ([`chosen_of`]), by its path; those no set offers any more are gone.
-    fn keeps_of(&self, id: &str, run: Option<&ToolRun>) -> Keeps {
-        let mut out = Keeps::default();
-        let chosen: Vec<&Chosen> = run
-            .iter()
-            .flat_map(|r| &r.picks)
-            .filter(|p| p.by == "person")
-            .collect();
-        let (mut seen, mut used) = (Vec::new(), Vec::new());
-        if let Some(o) = self.project_offered(id) {
-            while let Some(h) = o.next_held(&out.kept, &seen) {
-                seen.push(h.set.clone());
-                let of = chosen_of(&chosen, h);
-                let Some((p, (index, path))) = of else {
-                    out.open = true;
-                    continue;
-                };
-                used.push(p);
-                out.keeps.push(format!("{}={path}", h.set));
-                out.kept.push(index.clone());
-                out.asked.push(h.set.clone());
-            }
-        }
-        out.gone = (chosen.iter())
-            .filter(|p| !used.contains(*p))
-            .map(|p| p.keep.clone())
-            .collect();
-        out
+        self.accept(ask).unwrap_or_else(|why| {
+            t.problem = Some(why);
+            t.moved = false;
+            self.mode = Mode::Typed(Box::new(t));
+            Command::None
+        })
     }
 
     /// The ending words of an accept of `id` that ended well: what its
@@ -1039,8 +886,7 @@ impl App {
         })
     }
 
-    /// A project act's Pending: the harness, then `words`, as
-    /// [`App::ask_project`] spawns them (an accept gets `--json` at its spawn, [`spawn_argv`](super::spawn_argv)).
+    /// A project act's Pending: the harness, then `words`.
     pub(super) fn project_pending(
         &self,
         act: Act,
@@ -1067,6 +913,7 @@ impl App {
             shown_digest: None,
             chat: None,
             stdin: None,
+            accept: None,
         })
     }
 }

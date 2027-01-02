@@ -151,7 +151,7 @@ fn answered(app: &mut App, flags: &[&str], event: &str) -> String {
     for c in flags.join(" ").chars() {
         later(app, KeyCode::Char(c));
     }
-    let Command::Spawn(p) = later(app, KeyCode::Enter) else {
+    let Command::Accept(p) = later(app, KeyCode::Enter) else {
         panic!("no accept: {:?} {:?}", app.mode, app.notice)
     };
     assert_eq!(p.act, Act::ProjectAccept);

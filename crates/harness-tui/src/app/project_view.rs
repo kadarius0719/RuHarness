@@ -8,7 +8,8 @@
 //! held set, first. An accepted tool opens from its row ("Open tool"), and
 //! its screen keeps a row back here.
 
-use super::{notice, os, Act, App, Config, Focus, Menu, Mode, Pending};
+use super::accept::{Ask, Saw, Way};
+use super::{notice, Act, App, Command, Config, Focus, Menu, Mode, Pending};
 use crate::menu::{item, Action, Item};
 use crate::next::Advice;
 use crate::project::{self, Group, MapView, Offered, State};
@@ -90,8 +91,6 @@ pub struct ProjectState {
     /// The chat pane is wanted (on the Project view and the tools'
     /// screens alike).
     pub chat_wanted: bool,
-    /// Accept's picker, while it asks.
-    pub pick: Option<Pick>,
     /// The model's labels of the map's programs, by id.
     pub labels: BTreeMap<String, project::Label>,
     /// `migration/map/config.toml` says another configuration than the one
@@ -178,8 +177,9 @@ impl OpenNow {
         if let Err(why) = &tool.run {
             return Err(why.clone());
         }
-        if let Err(why) = &tool.progress {
-            return Err(why.clone());
+        match &tool.progress {
+            Err(why) => return Err(why.clone()),
+            Ok(p) => p.unread.clone().map_or(Ok(()), Err)?,
         }
         Ok(OpenNow {
             project: ProjectNow::read(root),
@@ -218,16 +218,19 @@ pub struct ToolProgress {
     /// The person's features file is written.
     pub features: bool,
     /// The pieces with a question open, whatever their state (one in Rust or
-    /// set aside too): a try of the Rust or of the test program waits for an
-    /// answer. Accepting the program again would leave that answer without a
-    /// home.
-    pub questions: usize,
+    /// set aside too): a try of the Rust or of the test program waits, by the
+    /// rule the tool's own screen shows it by ([`harness_core::waiting`]).
+    /// Accepting the program again would leave that answer without a home.
+    pub waits: Vec<String>,
+    /// Why what waits could not be read.
+    pub unread: Option<String>,
 }
 
 impl ToolProgress {
     /// Read from `migration/tools/<id>/`: its plan's statuses and its
-    /// attempt records (no hashing: a cheap look, as the card needs). `Err`
-    /// when its plan is there and cannot be read.
+    /// attempt records (a piece with a try in progress is hashed, no other: a
+    /// cheap look, as the card needs). `Err` when its plan is there and cannot
+    /// be read.
     pub fn read(root: &Path, id: &str) -> Result<ToolProgress, String> {
         let dir = root.join("migration/tools").join(id);
         let file = dir.join("plan.toml");
@@ -255,14 +258,17 @@ impl ToolProgress {
                 || none.contains(&u.id)
                 || matches!(u.status.as_str(), "verified" | "merged")
         });
-        let ledger = harness_core::ledger::Ledger::at(root, &dir);
+        let waits = harness_core::waiting::Waits::new(root, id, &plan);
         for u in &plan.units {
             let unit = dir.join("units").join(&u.id);
             let rust = records_in(&unit.join("attempts"));
             let tests = records_in(&unit.join("driver-attempts"));
-            let waiting = (rust.iter().chain(&tests)).filter(|r| r.outcome == "in-progress");
-            if waiting.count() > harness_core::waiting::left_of(&ledger, &rust, &tests).len() {
-                p.questions += 1;
+            let waiting = waits.of(u, &rust, &tests).unwrap_or_else(|why| {
+                p.unread = Some(why);
+                Vec::new()
+            });
+            if !waiting.is_empty() {
+                p.waits.push(u.id.clone());
             }
             if u.status.as_str() == "blocked" {
                 continue;
@@ -291,9 +297,7 @@ impl ToolProgress {
                 p.no_test += 1;
                 continue;
             }
-            let left = harness_core::waiting::left_of(&ledger, &rust, &[]);
-            let open = (rust.iter()).filter(|r| r.outcome == "in-progress").count();
-            if open > left.len() {
+            if waiting.iter().any(|w| !w.is_driver()) {
                 p.answer += 1;
             } else if rust.iter().any(|r| r.outcome == "green" && !r.promoted) {
                 p.accept += 1;
@@ -417,36 +421,6 @@ fn records_in(dir: &Path) -> Vec<harness_core::attempts::AttemptRecord> {
         .collect()
 }
 
-/// An accept again, asked from the run dialog, whose file the person chose is
-/// no longer one of the choices: they choose again first.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Again {
-    /// The flags typed.
-    pub flags: String,
-    /// The program's run name.
-    pub run_name: String,
-    /// The files chosen before, no longer there to choose.
-    pub gone: Vec<String>,
-}
-
-/// Accept's picker in progress: the held sets answered so far.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Pick {
-    /// The program or library accepted.
-    pub id: String,
-    /// The definers kept so far (indexes).
-    pub kept: Vec<String>,
-    /// The sets answered so far.
-    pub asked: Vec<String>,
-    /// The `--keep` values so far, each file by its path (`d1=src/b.c`): its
-    /// number is another file's once the map is made again.
-    pub keeps: Vec<String>,
-    /// A run name of the person's is typed before the dialog.
-    pub run_name: bool,
-    /// Accepted again from the run dialog.
-    pub again: Option<Again>,
-}
-
 impl ProjectState {
     /// The project at `root` as it stands: its map, its tools, the advice.
     pub fn read(root: &Path) -> ProjectState {
@@ -456,7 +430,6 @@ impl ProjectState {
             tools: Vec::new(),
             advice: BTreeMap::new(),
             chat_wanted: false,
-            pick: None,
             labels: BTreeMap::new(),
             config_newer: false,
             just_accepted: None,
@@ -542,18 +515,6 @@ fn headings(head: String, counts: &[String], width: usize) -> Vec<Row> {
         vec![heading(full)]
     } else {
         vec![heading(head)]
-    }
-}
-
-/// Why the person is asked to choose a file again: those they chose before.
-pub(super) fn gone_words(gone: &[String]) -> String {
-    let files: Vec<String> = gone.iter().map(|g| safe_line(g)).collect();
-    match files.as_slice() {
-        [one] => format!("{one}, which you chose before, is no longer one of the files to keep."),
-        many => format!(
-            "{}, which you chose before, are no longer among the files to keep.",
-            many.join(" and ")
-        ),
     }
 }
 
@@ -666,7 +627,6 @@ impl App {
             return;
         };
         p.reads(&self.config.target);
-        p.pick = None;
         // The tool just accepted stays the Next step while it is a tool.
         if p.just_accepted
             .as_ref()
@@ -1406,24 +1366,7 @@ impl App {
                     items.push(it);
                 }
                 if let Some(o) = map.and_then(|m| m.get(id)) {
-                    let why = if !o.acceptable() {
-                        Some(
-                            "a fuzzer is not accepted as a tool: it is linked only with the \
-                             project's driver"
-                                .to_string(),
-                        )
-                    } else if map.is_some_and(|m| m.unstated() && !self.builds_as_it_is(m, o)) {
-                        Some(if self.chat_unavailable().is_none() {
-                            project::ACCEPT_NEEDS_STATED.to_string()
-                        } else {
-                            // Never the chat's item while it cannot be used
-                            // (the whole-journey check, item 13).
-                            project::ACCEPT_NEEDS_STATED
-                                .replace(" (or Ask for a proposal — ask in chat)", "")
-                        })
-                    } else {
-                        busy.clone()
-                    };
+                    let why = self.accept_needs(o).or_else(|| busy.clone());
                     // An accepted one leads with Open tool; accepting it
                     // again is the second thing (fix pass, item 17).
                     let accepted = self.project_tools().contains(id);
@@ -1577,182 +1520,60 @@ impl App {
         None
     }
 
-    /// Accept: its held choices picked first, one menu per held set.
-    pub(crate) fn start_accept(&mut self, id: &str, run_name: bool) {
-        let Some(p) = self.project.as_mut() else {
-            return;
-        };
-        p.pick = Some(Pick {
-            id: id.to_string(),
-            run_name,
-            ..Pick::default()
-        });
-        self.pick_next();
-    }
-
-    /// The picker of an accept again, its earlier choices made ([`Again`]).
-    pub(super) fn choose_again(&mut self, pick: Pick) {
-        if let Some(p) = self.project.as_mut() {
-            p.pick = Some(pick);
+    /// Why program or library `o` of the map cannot be accepted as it is there.
+    pub(super) fn accept_needs(&self, o: &Offered) -> Option<String> {
+        if !o.acceptable() {
+            return Some(
+                "a fuzzer is not accepted as a tool: it is linked only with the project's driver"
+                    .into(),
+            );
         }
-        self.pick_next();
+        let unstated = |m: &MapView| m.unstated() && !self.builds_as_it_is(m, o);
+        self.project_map().filter(|m| unstated(m))?;
+        Some(match self.chat_unavailable() {
+            None => project::ACCEPT_NEEDS_STATED.to_string(),
+            // Never the chat's item while it cannot be used (the whole-journey
+            // check, item 13).
+            Some(_) => {
+                project::ACCEPT_NEEDS_STATED.replace(" (or Ask for a proposal — ask in chat)", "")
+            }
+        })
     }
 
-    /// The next held set's menu, or — every set answered — the run name or
-    /// the dialog.
-    fn pick_next(&mut self) {
-        let Some(pick) = self.project.as_ref().and_then(|p| p.pick.clone()) else {
-            return;
+    /// Accept `id` from a row, a Next step or the start screen: the files it
+    /// keeps asked first, then (with `run_name`) a run name, then its box.
+    pub(crate) fn start_accept(&mut self, id: &str, run_name: bool) -> Command {
+        let way = match run_name {
+            true => Way::AcceptNamed,
+            false if self.project_tools().iter().any(|t| t == id) => Way::AcceptAgain,
+            false => Way::Accept,
         };
-        let Some(o) = self.project_offered(&pick.id).cloned() else {
-            self.notice = notice(format!("{} is no longer in the map", pick.id));
-            return;
+        let saw = Saw::Tool(self.run_seen(id));
+        self.accept_said(Ask::new(way, id, saw))
+    }
+
+    /// How program `id` is accepted, as the screens show it: as last read.
+    fn run_seen(&self, id: &str) -> Option<super::typed_ask::ToolRun> {
+        self.project.as_ref()?.runs.get(id).cloned()
+    }
+
+    /// Open the box of the map's or the question's command (nothing runs yet).
+    pub(crate) fn ask_project(&mut self, act: project::Act) {
+        let root = &self.config.target;
+        let (act, label, words) = match act {
+            project::Act::Map => (Act::ProjectMap, "Map the project", project::map_argv(root)),
+            project::Act::Ask => (
+                Act::ProjectAsk,
+                "Ask in chat",
+                project::ask_argv(root, self.project_map()),
+            ),
+            // Accept is of a program: its row says which.
+            project::Act::Accept => return,
         };
-        if let Some(h) = o.next_held(&pick.kept, &pick.asked) {
-            // The files numbered, none recommended; the one the model
-            // advises marked, and its why above them. The set and definer
-            // ids stay behind the items (the command's --keep flags).
-            let advice = self.project.as_ref().and_then(|p| p.advice.get(&h.set));
-            let mut note = Vec::new();
-            if let Some(again) = &pick.again {
-                note.push(gone_words(&again.gone));
-            }
-            note.push(project::keep_question(h.definers.len()));
-            if !h.under.is_empty() {
-                let path_of = |index: &str| {
-                    o.held
-                        .iter()
-                        .flat_map(|x| x.definers.iter())
-                        .find(|(i, _)| i == index)
-                        .map_or_else(|| index.to_string(), |(_, path)| safe_line(path))
-                };
-                let paths: Vec<String> = h.under.iter().map(|u| path_of(u)).collect();
-                note.push(format!("Asked only if you keep {}.", paths.join(" or ")));
-            }
-            if let Some(a) = advice {
-                note.push(a.why_line());
-            }
-            let items = h
-                .definers
-                .iter()
-                .enumerate()
-                .map(|(n, (index, path))| {
-                    let advised = advice.is_some_and(|a| &a.keep == index);
-                    item(
-                        format!(
-                            "{}  {}{}",
-                            n + 1,
-                            safe_line(path),
-                            if advised {
-                                format!("  {}", project::ADVISED)
-                            } else {
-                                String::new()
-                            }
-                        ),
-                        Action::Keep(index.clone()),
-                        None,
-                    )
-                })
-                .collect();
-            // The highlight starts on the advised file: nothing is picked
-            // until Enter, so a second Enter never takes the other one.
-            let focus = advice
-                .and_then(|a| h.definers.iter().position(|(i, _)| *i == a.keep))
-                .unwrap_or(0);
-            self.mode = Mode::Menu(Menu {
-                on: self.selection.clone(),
-                items,
-                focus,
-                footer: None,
-                reason: None,
-                title: Some(format!("Accept {}", o.id)),
-                note,
-            });
-            return;
+        match self.project_pending(act, label.into(), None, words) {
+            Ok(p) => self.ask(p),
+            Err(why) => self.notice = notice(why),
         }
-        if let Some(again) = pick.again {
-            match self.accept_again(&pick.id, &pick.keeps, &again.run_name, &again.flags) {
-                Ok(p) => self.ask(p),
-                Err(why) => self.notice = notice(format!("Accept {}: {why}", pick.id)),
-            }
-        } else if pick.run_name {
-            self.mode = Mode::RunName {
-                input: String::new(),
-                id: pick.id,
-                keeps: pick.keeps,
-            };
-        } else {
-            self.ask_project(project::Act::Accept, &pick.id, pick.keeps, None);
-        }
-    }
-
-    /// Accept's picker: `index` kept for the set it belongs to.
-    pub(crate) fn keep_chosen(&mut self, index: &str) {
-        let Some((set, _)) = index.split_once('.') else {
-            return;
-        };
-        let Some(pick) = self.project.as_ref().and_then(|p| p.pick.as_ref()) else {
-            return;
-        };
-        // By its path, as the menu showed it: made again meanwhile, the map may
-        // give this number to another file.
-        let path = self.project_offered(&pick.id).and_then(|o| {
-            let mut all = o.held.iter().flat_map(|h| &h.definers);
-            all.find(|(i, _)| i == index).map(|(_, path)| path.clone())
-        });
-        let Some(pick) = self.project.as_mut().and_then(|p| p.pick.as_mut()) else {
-            return;
-        };
-        let Some(path) = path else {
-            return;
-        };
-        pick.kept.push(index.to_string());
-        pick.asked.push(set.to_string());
-        pick.keeps.push(format!("{set}={path}"));
-        self.pick_next();
-    }
-
-    /// Open the dialog of a project act (nothing runs yet).
-    pub(crate) fn ask_project(
-        &mut self,
-        act: project::Act,
-        id: &str,
-        keeps: Vec<String>,
-        run_name: Option<String>,
-    ) {
-        let Some(harness) = self.config.harness.clone() else {
-            self.notice =
-                notice("no `harness` binary found (PATH, or --harness <path>): read-only");
-            return;
-        };
-        let words = project::argv(
-            act,
-            &self.config.target,
-            self.project_map(),
-            id,
-            &keeps,
-            run_name.as_deref(),
-        );
-        let mut argv = vec![harness.into_os_string()];
-        argv.extend(words.into_iter().map(os));
-        let (kind, label) = match act {
-            project::Act::Map => (Act::ProjectMap, "Map the project".to_string()),
-            project::Act::Ask => (Act::ProjectAsk, "Ask in chat".to_string()),
-            project::Act::Accept => (Act::ProjectAccept, format!("Accept {id}")),
-        };
-        self.ask(Pending {
-            act: kind,
-            argv,
-            label,
-            unit: (!id.is_empty()).then(|| id.to_string()),
-            attempt: None,
-            cleanup: None,
-            expect_attempt: None,
-            note: None,
-            shown_digest: None,
-            chat: None,
-            stdin: None,
-        });
     }
 
     /// A project act's dialog: its title, then what it does, runs, takes
@@ -1871,7 +1692,6 @@ impl App {
         let chat_wanted = project.as_ref().is_some_and(|p| p.chat_wanted);
         if let Some(p) = project.as_mut() {
             p.shown = false;
-            p.pick = None;
             // A tool opened: the one just accepted is no longer the Next
             // step, whichever it was.
             p.just_accepted = None;

@@ -147,6 +147,7 @@ impl App {
         ];
         Ok(Pending {
             stdin: None,
+            accept: None,
             act: Act::Revise,
             argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
             label: format!("Ask for a revision of {id}'s Rust"),

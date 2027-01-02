@@ -125,6 +125,17 @@ pub struct HeldSet {
     pub under: Vec<String>,
 }
 
+/// A choice linking settled: exactly one of its files links.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settled {
+    /// `d1…`.
+    pub set: String,
+    /// The path of each definer.
+    pub definers: Vec<String>,
+    /// The path of the one that links.
+    pub keep: String,
+}
+
 /// A program or library the map offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offered {
@@ -141,6 +152,8 @@ pub struct Offered {
     pub state: State,
     /// Its held sets (a `main` program's), in index order.
     pub held: Vec<HeldSet>,
+    /// Those linking settled, which nobody is asked about.
+    pub settled: Vec<Settled>,
     /// Its index in the map (`p1…`, a `main` program's; empty otherwise):
     /// a model's label is keyed by it.
     pub index: String,
@@ -671,7 +684,7 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
         let closure = list(&v["closures"])
             .into_iter()
             .find(|c| c["program"].as_str() == Some(id.as_str()));
-        let mut held = Vec::new();
+        let (mut held, mut settled) = (Vec::new(), Vec::new());
         let mut problem = String::new();
         let files = closure
             .as_ref()
@@ -690,6 +703,17 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
                     return Err(shapes());
                 }
                 if !questions.contains(&set) {
+                    let of: Vec<(String, String)> = (list(&d["definers"]).iter())
+                        .map(|x| (s(&x["index"]), s(&x["path"])))
+                        .collect();
+                    let keep = s(&d["choice"]["keep"]);
+                    if let Some((_, path)) = of.iter().find(|(index, _)| *index == keep) {
+                        settled.push(Settled {
+                            keep: path.clone(),
+                            definers: of.iter().map(|(_, path)| path.clone()).collect(),
+                            set,
+                        });
+                    }
                     continue;
                 }
                 let mut definers = Vec::new();
@@ -757,6 +781,7 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
             kind_guess,
             state,
             held,
+            settled,
             index,
             problem,
             files,
@@ -779,6 +804,7 @@ pub fn read_map(root: &Path) -> Result<Option<MapView>, String> {
                 State::Compiles
             },
             held: Vec::new(),
+            settled: Vec::new(),
             index: String::new(),
             problem: compile_problem(&files),
             files: Some(files.len()).filter(|n| *n > 0),
@@ -1088,37 +1114,25 @@ pub fn asks_for_build(map: Option<&MapView>) -> bool {
     map.is_none_or(|m| m.unstated() || !m.held())
 }
 
-/// The command an act runs (the words after `harness`), as argv: `id`,
-/// `keeps` and `run_name` are Accept's.
-pub fn argv(
-    act: Act,
-    root: &Path,
-    map: Option<&MapView>,
-    id: &str,
-    keeps: &[String],
-    run_name: Option<&str>,
-) -> Vec<String> {
+/// The command that maps the project at `root` (the words after `harness`), as
+/// argv.
+pub fn map_argv(root: &Path) -> Vec<String> {
     let target = root.to_string_lossy().into_owned();
-    let mut v: Vec<String> = vec!["project".into()];
-    match act {
-        Act::Map => v.extend(["map".into(), "--target".into(), target]),
-        Act::Ask => {
-            v.extend(["ask".into(), "--target".into(), target]);
-            // The open question: the build while the configuration is a
-            // guess (or nothing is held), else the held choices.
-            if asks_for_build(map) {
-                v.push("--build".into());
-            }
-        }
-        Act::Accept => {
-            v.extend(["accept".into(), id.to_string(), "--target".into(), target]);
-            for k in keeps {
-                v.extend(["--keep".into(), k.clone()]);
-            }
-            if let Some(name) = run_name {
-                v.extend(["--run-name".into(), name.to_string()]);
-            }
-        }
+    ["project", "map", "--target", &target]
+        .map(String::from)
+        .into()
+}
+
+/// The command that asks the map's open question, the same way: the build while
+/// the configuration is a guess (or nothing is held), else the held choices.
+/// An accept's words are made by [`crate::app::accept`] alone.
+pub fn ask_argv(root: &Path, map: Option<&MapView>) -> Vec<String> {
+    let target = root.to_string_lossy().into_owned();
+    let mut v: Vec<String> = ["project", "ask", "--target", &target]
+        .map(String::from)
+        .into();
+    if asks_for_build(map) {
+        v.push("--build".into());
     }
     v
 }
@@ -1316,7 +1330,7 @@ pub(crate) mod tests {
     fn each_act_says_what_it_runs_how_long_and_what_it_writes() {
         let p = project("words");
         let target = p.0.to_string_lossy().into_owned();
-        let map_argv = argv(Act::Map, &p.0, None, "", &[], None);
+        let map_argv = map_argv(&p.0);
         assert_eq!(
             map_argv,
             [
@@ -1343,7 +1357,7 @@ pub(crate) mod tests {
         );
         write_map(&p.0, &map_text("stated", false));
         let map = read_map(&p.0).unwrap().unwrap();
-        let ask = argv(Act::Ask, &p.0, Some(&map), "", &[], None);
+        let ask = ask_argv(&p.0, Some(&map));
         assert_eq!(ask, ["project", "ask", "--target", target.as_str()]);
         let words = dialog(Act::Ask, Some(&map), &ask).join("\n");
         assert!(!words.contains("It runs"), "{words}");
@@ -1356,28 +1370,7 @@ pub(crate) mod tests {
         ] {
             assert!(words.contains(w), "{w}\n{words}");
         }
-        let accept = argv(
-            Act::Accept,
-            &p.0,
-            Some(&map),
-            "t-unlzg",
-            &["d1=d1.2".into()],
-            Some("unlzg2"),
-        );
-        assert_eq!(
-            accept,
-            [
-                "project",
-                "accept",
-                "t-unlzg",
-                "--target",
-                target.as_str(),
-                "--keep",
-                "d1=d1.2",
-                "--run-name",
-                "unlzg2"
-            ]
-        );
+        let accept = ["project", "accept", "t-unlzg"].map(String::from);
         let words = dialog(Act::Accept, Some(&map), &accept).join("\n");
         for w in [
             "Accept t-unlzg: check the map still matches the project",
@@ -1389,7 +1382,7 @@ pub(crate) mod tests {
         // A guess: Ask asks for the build.
         write_map(&p.0, &map_text("guessed", false));
         let map = read_map(&p.0).unwrap().unwrap();
-        let ask = argv(Act::Ask, &p.0, Some(&map), "", &[], None);
+        let ask = ask_argv(&p.0, Some(&map));
         assert_eq!(ask.last().map(String::as_str), Some("--build"));
         let words = dialog(Act::Ask, Some(&map), &ask).join("\n");
         assert!(words.contains("propose a configuration"), "{words}");
@@ -1412,6 +1405,7 @@ pub(crate) mod tests {
                         under: vec![],
                     })
                     .collect(),
+                settled: Vec::new(),
                 index: "p1".into(),
                 problem: String::new(),
                 files: None,

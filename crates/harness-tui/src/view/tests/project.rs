@@ -477,7 +477,7 @@ fn a_hand_off_pause_waits_for_the_answer_and_never_fails() {
     let mut app = cockpit(&root);
     app.palette = crate::theme::Palette::of(crate::theme::Theme::Dark);
     app.select(Selection::Program("t-lzg".into()));
-    app.ask_project(crate::project::Act::Ask, "", Vec::new(), None);
+    app.ask_project(crate::project::Act::Ask);
     arm(&mut app);
     let Command::Spawn(p) = key(&mut app, 'y') else {
         panic!("y did not run it: {:?}", app.mode)
@@ -1374,7 +1374,7 @@ fn after_an_accept_the_next_step_is_the_new_tool() {
     let screen = text(&render(&mut app, 120, 34));
     assert!(screen.contains("[ Accept  y ]"), "{screen}");
     arm(&mut app);
-    let Command::Spawn(p) = key(&mut app, 'y') else {
+    let Command::Accept(p) = key(&mut app, 'y') else {
         panic!("y did not run it: {:?}", app.mode)
     };
     app.on_spawned(&p);
@@ -1565,22 +1565,23 @@ fn the_project_view_after_an_accept() {
     );
     // A piece of the tool has a question open: accepting it again (a new
     // harness.toml, the sources that question reads) waits, saying why.
-    let progress = |app: &mut App, n: usize| {
+    let waits = |app: &mut App, pieces: &[&str]| {
         let p = app.project.as_mut().unwrap();
-        p.progress.entry("t-lzg".into()).or_default().questions = n;
+        let of = p.progress.entry("t-lzg".into()).or_default();
+        of.waits = pieces.iter().map(|u| u.to_string()).collect();
     };
-    progress(&mut app, 1);
+    waits(&mut app, &["u-lib"]);
     code(&mut app, KeyCode::Enter);
     let again = menu(&app).items.iter().find(|i| i.label == "Accept again…");
     assert_eq!(
         again.and_then(|i| i.greyed.as_deref()),
         Some(
-            "tool t-lzg has a question open — accepting it again would leave its answer without \
-             a home; open the tool and answer it first, or drop its waiting try there"
+            "tool t-lzg has a question open, on u-lib — accepting it again would leave its \
+             answer without a home; open the tool and answer it first, or drop its waiting try there"
         )
     );
     code(&mut app, KeyCode::Esc);
-    progress(&mut app, 0);
+    waits(&mut app, &[]);
     // Not while a command runs.
     app.running = true;
     code(&mut app, KeyCode::Enter);

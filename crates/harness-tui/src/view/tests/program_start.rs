@@ -727,6 +727,7 @@ fn the_plan_dialog_says_the_start_moves_last() {
     assert!(!app.plan_made());
     let p = crate::app::Pending {
         stdin: None,
+        accept: None,
         act: Act::Plan,
         argv: Vec::new(),
         label: Act::Plan.label().into(),

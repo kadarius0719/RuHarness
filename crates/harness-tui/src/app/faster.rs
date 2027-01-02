@@ -249,6 +249,7 @@ impl App {
         ];
         Ok(Pending {
             stdin: None,
+            accept: None,
             act: Act::MakeFaster,
             argv: self.with_sandbox_flag(self.harness_argv(&rest)?),
             label: format!("Make {id} faster"),
