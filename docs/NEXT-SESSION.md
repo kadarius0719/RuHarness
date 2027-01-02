@@ -3,42 +3,41 @@
 **The rule of this page: at most 150 lines** (`devtools/gates.sh` prints its length): a session that adds a line cuts one.
 Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; older kickoffs: `docs/history/`, searched.
 
-## Where things stand (2027-01-01)
+## Where things stand (2027-01-02)
 
 - **The journey runs end to end, in the cockpit and on the command line,** from the map to `harness
   export`; `harness run` takes the whole plan, `harness demo` shows a first minute with no model.
 - **`docs/STATUS.md` is the honest count:** keep it current. Whole: cmark, cJSON, zstd; lz4 8 of 10.
 - **zstd, 46 of 46:** each piece last checked by the `q58` build; the real inputs, its own tests and the written program
-  again by `q67`'s. 48 scenarios (the limit); 29,520 runs (820 files, 36 forms; 7,078 ended in the same error on both
+  again by `q68`'s. 48 scenarios (the limit); 29,520 runs (820 files, 36 forms; 7,078 ended in the same error on both
   sides); nothing differs. Say with it: the session wrote the scenarios and inputs; the scenarios and the 7,200 watched
   runs were seen to run 914 of 1,563 functions, none in the files of four pieces; `unsafe` used 2,130 times in code;
   most options never compared; no signal, no review by a person. The critic: `docs/reviews/2026-12-23-…`.
 - **zstd's own tests pass with the Rust as with the C** (`q55`): its main script (default form, 55 sections), all 64
-  command-line tests; not with a stand-in that fails. Exit codes, eleven runs, a Mac; no large-data, fuzz or library tests.
-- **Newest gate, `q67`** (`27d495ee`, one run): core 673, llm 490, oracle 945, cli 390, tui 1,215, mcp 102, scan 160, detect 13.
-  Before a run the start screen says what is so; a Space in the second after it changed by itself does nothing and is told so.
-- **Before it:** a run writes no program while the real inputs compared nothing or own tests have a finding made here (`q66`);
-  while the project cannot be read no run starts and one going waits (`q62` to `q64`); the real inputs' tick only if clean,
-  made here, current (`q59` to `q61`); test programs: refused by default (`q56`), ended with all they start (`q57`, `q58`).
-- **The trial runs the `q67` build,** never an older one: it would not read the records.
-- **For others:** the newcomer pages are on `main`. A rehearsal on bzip2, with no model, found two walls: it cannot be finished
-  by `main`'s build, and nothing says so before a model is paid for. `n6` and `n7` are for them; the model's half waits for both.
+  command-line tests; not with a stand-in that fails. Exit codes, twelve runs, a Mac; no large-data, fuzz or library tests.
+- **Newest gate, `q68`** (`7f3fbc8f`, second run): core 673, llm 490, oracle 953, cli 396, tui 1,284, mcp 102, scan 160, detect 13.
+  On a new home the first `harness doctor` works; the cockpit asks how your program is run, and an accept starts in one place.
+- **Before it:** before a run the start screen says what is so, and Space does what it says (`q67`); no program is written over
+  a finding (`q66`); a run waits while the project cannot be read (`q62` to `q64`); older: the index of `DECISIONS.md`.
+- **The trial runs the `q68` build,** never an older one: it would not read the records.
+- **For others:** the newcomer pages are on `main`; on a new home the first commands work since `q68`. `main`'s build cannot
+  finish bzip2 (the rehearsal), and nothing says so before a model is paid for: `n6`, `n7`, then the model's half.
 
 ## Next, in order
 
-1. **Gate `q68`, `n10` first: on `main` today the first `harness doctor` on a new home fails** (`DECISIONS.md`, 2027-01-01).
-   Written, with a reviewer's yes by reading; compile and tests under way. Once on `main`: redraw the start picture. With it,
-   if they have their yes by then: `n2` (one thing to say, how your program is run: five noes, the mends not compiled), `n6` (a
-   function's name inside a macro is read: five noes, the new design not compiled), `n7` (a file of tables goes with a piece
-   that needs it: has its yes; last changes not compiled). Try `n6` and `n7` on bzip2 again. Then `n3` ("In hand", "Needs you",
-   "Stays as C" hold what they say), `n4` (a kept piece has a way on), `n5` (the build's `-D`, `-I` flags are noticed):
-   written, not compiled, to be rebased. Then, not begun, `n8` (a refusal is said before a run) and `n9` (planted bugs that
-   carry another function's name; first count such files). Then the rehearsal's second half, with a model; the person's own run
-   with a model on a fresh project; a first tagged version.
-2. **The cockpit, small** (gates `q66`, `q67`, "Known"): a piece's Rust replaced from a terminal while the run waits to write;
-   the end screen after a write over a difference; an ended chat's pause. Older (`q61`): `harness run` lets a report stand
-   that marks a piece's C for certain; `harness project accept` accepts while a piece's question is open. Then "Run my
-   project's own tests" in the cockpit: an action and a line.
+1. **Gate `q69`: `n6` and `n7`,** both with their readers' yes. `n6` (a function's name inside a macro is read, or refused in
+   words; yes on `d58f55f9`) was rebased on `main` since, its compile stage under way; `n7` (a file of tables goes with a piece
+   that needs it; `68bc28b8`) goes onto its compiled head next; then both on scratch copies of bzip2 and zstd, no model; the
+   gate. Then `n3` ("In hand", "Needs you", "Stays as C" hold what they say), `n4` (a kept piece has a way on), `n5` (the
+   build's `-D`, `-I` flags are noticed): written, not compiled, to be rebased. Then, not begun, `n8` (a refusal is said before
+   a run) and `n9` (planted bugs with another function's name: first count such files; a comment line like `#line 12 "x.def"` is
+   taken for the compiler's marker, so code below it counts as left out of the build: its bugs are drawn last, and what the
+   harness cannot read there is not refused); names and extents from the compiler's own reading, a small trial first. Then the
+   rehearsal's second half, with a model; the person's own run with a model on a fresh project; a first tagged version.
+2. **The cockpit, small** (gates `q66` to `q68`, "Known"): a piece's Rust replaced from a terminal while the run waits to write;
+   the end screen after a write over a difference; an ended chat's pause; Esc while the first steps' accept runs does not stop
+   after it; one confirmed in the box that cannot start gives no reason. Older: `harness run` lets a report stand that marks a
+   piece's C for certain; `harness project accept` accepts while a piece's question is open. Then own tests in the cockpit.
 3. **After the move** (the person's idea): a map of the Rust made during the move; later editor extensions. Not built (`docs/IDEAS.md`).
 4. **The confinements:** tool, map, score turned too (with `fsgetpath`), and the scorer's build: what the tools' rules
    leave open is open to fetched code there; the harness's own tests' door (`ruharness-turns-…`); `/dev/tty`'s and
@@ -73,7 +72,7 @@ Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; 
 - **Leftovers, not asked yet, so kept:** the builders' worktrees and branches (the cockpit rounds' in use), four of another
   session; the critic's `/tmp/x` and notes (`critic/` in the session's scratch folder); downloads `guide-check-2026-12-18/`,
   `zstd-run2/`, `ruharness-bin-q16/` to `-q22/`; three small things at the end of gate `q55`'s entry, and what the entries of
-  `q56` to `q67` and of the rehearsal list (bzip2's folders, `zstd-scan-n7/`, `ruharness-bin-n7/`, `fresh-home-q67/`).
+  `q56` to `q68` and of the rehearsal list (bzip2's folders, `zstd-scan-n7/`, `ruharness-bin-n7/`, `fresh-home-q67/`).
 - **The temporary folder (their yes, 2026-12-27):** the 263,479 entries of our tests that held no file went, by `rmdir`.
   Left then: 2,785 entries, 538 MiB (232 young ones without a file): a list for them first; none goes before a yes.
 - **Told 2026-12-18, not answered:** a builder's slip left one entry in their trusted projects
@@ -127,16 +126,17 @@ Finished work goes to `DECISIONS.md` in the same commit, a day's diary nowhere; 
   runs of `harness-cli`, `-core` and `-oracle` keep the usual temporary folder (under `target/` 36 of cli and core fail).
 - **"All", "every", "never" or "wherever" about what was compared,** or a page's sentence on how a command ends in general,
   is written only beside the list of every record or state that could contradict it; else a summary that points to one page.
-- **Checks before a push:** `devtools/gates.sh <tag> <crates…>` (its header says how, and the crates; about 47 minutes, 26 the
-  cli crate's; before it, as before every long run, `pmset -g batt` must say `AC Power`; in the background, under `nice`; never
-  two at once in one checkout; every line read before a push; `request_keep_awake` holds off the laptop's sleep). After a push,
-  copy `harness`, `harness-tui` and `harness-mcp` from `target/debug/` to the downloads folder's `ruharness-bin/`, never while
-  a run uses them. Touch no crate source while it runs: harness-mcp's tests would refuse. Tests run by hand: set
-  `RUHARNESS_ADOPTED` first. Timed ones failing under load are re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`,
-  `an_exited_leaders_pipes_are_read_first`, `the_hint_line_says_what_the_selected_row_is`; core
-  `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`, `full_pipeline_on_zopfli`,
-  `an_ignored_sighup_stays_ignored_when_detached`, `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`,
-  `a_signal_during_a_map_leaves_no_scratch_folder`.
+- **Checks before a push:** first `cargo check -p harness-mcp` by itself (so too whoever changes a module that `harness-tui`
+  also builds without its `tui` feature); then `devtools/gates.sh <tag> <crates…>` (its header says how, and the crates; about
+  47 minutes, 26 the cli crate's; before it, as before every long run, `pmset -g batt` must say `AC Power`; in the background,
+  under `nice`; never two at once in one checkout; every line read before a push; `request_keep_awake` holds off the laptop's
+  sleep). Touch no crate source while it runs: harness-mcp's tests would refuse. After a push, run the gate's build step again
+  (its tests leave another `harness` in `target/debug/`), then copy `harness`, `harness-tui` and `harness-mcp` from there to the
+  downloads folder's `ruharness-bin/`, never while a run uses them. Tests run by hand: set `RUHARNESS_ADOPTED` first. Timed ones
+  failing under load are re-run alone: tui `chat_e2e`, `three_screens_in_four_themes`, `an_exited_leaders_pipes_are_read_first`,
+  `the_hint_line_says_what_the_selected_row_is`; core `a_reader_never_makes_a_writer_fail`; cli `zopfli_measured_end_to_end`,
+  `full_pipeline_on_zopfli`, `an_ignored_sighup_stays_ignored_when_detached`,
+  `with_the_memory_grant_kept_memory_is_asked_for_end_to_end`, `a_signal_during_a_map_leaves_no_scratch_folder`.
 - **Scratch copies** (in `~/code/ruharness-test-downloads/`; a copied project needs `RUHARNESS_ADOPTED=<its trust file>`
   on each command): `zstd-run` (tool `t-zstdcli`, trust `zstd-run-adopted.toml`, `zstd/` untouched; `zstd-logs/` holds
   every log, the writers' notes and brief, and `q.sh`, `m.sh`, `h.sh`, one command at a time under a lock), `cjson-mem`,
