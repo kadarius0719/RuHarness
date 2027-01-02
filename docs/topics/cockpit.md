@@ -28,9 +28,9 @@ Pieces that came with the folder, last checked elsewhere, come first:
 **One thing first: check N pieces on this computer**. Space has the judge
 check them here (no model is asked), then the screen goes on to what is true.
 
-When the screen changes by itself (a run ends, a check is over, the cockpit
-opens), Space waits a second: its line is grey, and a Space pressed too early
-is told `One moment: the screen has just changed`. Press it again.
+When what Space does changes by itself (a run ends, a check is over, the
+cockpit opens), Space waits a second: its line is grey, and a Space pressed too
+early is told `One moment: the screen has just changed`. Press it again.
 
 When a step needs you (which program, how the project is built, a header to
 add), the screen says that one thing and Space goes there. `d` shows every
