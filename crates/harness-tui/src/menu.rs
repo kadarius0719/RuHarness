@@ -417,6 +417,19 @@ pub fn changes_questions(act: Act) -> bool {
     matches!(act, Act::Scan | Act::Plan | Act::Detect)
 }
 
+/// What keeps every writing act from starting ([`App::hold`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// A command of this cockpit's runs.
+    Command,
+    /// No `harness` to run.
+    NoHarness,
+    /// The writer lock cannot be read.
+    LockUnread,
+    /// A command started elsewhere has the writer lock.
+    Elsewhere,
+}
+
 /// The acts that start a harness command on one piece (the chat's
 /// Continue, the answer itself, left out).
 fn on_a_piece(act: Act) -> bool {
@@ -498,23 +511,36 @@ impl App {
         }
     }
 
-    /// Why no writing act can start now (busy, or read-only), if so. The
+    /// What keeps every writing act from starting now, if anything does. The
     /// holder is the one last read ([`App::refresh_holder`]).
-    pub fn busy(&self) -> Option<String> {
+    pub(crate) fn hold(&self) -> Option<Hold> {
         if self.running {
-            return Some("a command is running (one at a time)".into());
+            Some(Hold::Command)
+        } else if self.config.harness.is_none() {
+            Some(Hold::NoHarness)
+        } else if self.holder_error.is_some() {
+            Some(Hold::LockUnread)
+        } else {
+            self.holder.is_some().then_some(Hold::Elsewhere)
         }
-        if self.config.harness.is_none() {
-            return Some("no `harness` binary found (PATH, or --harness <path>): read-only".into());
-        }
-        if let Some(e) = &self.holder_error {
-            return Some(format!("the writer lock could not be read ({e})"));
-        }
-        self.holder.as_ref().map(|h| {
-            format!(
+    }
+
+    /// Why no writing act can start now (busy, or read-only), if so:
+    /// [`App::hold`] in words.
+    pub fn busy(&self) -> Option<String> {
+        Some(match self.hold()? {
+            Hold::Command => "a command is running (one at a time)".into(),
+            Hold::NoHarness => {
+                "no `harness` binary found (PATH, or --harness <path>): read-only".into()
+            }
+            Hold::LockUnread => format!(
+                "the writer lock could not be read ({})",
+                self.holder_error.as_ref()?
+            ),
+            Hold::Elsewhere => format!(
                 "busy: {} — wait for it to finish",
-                crate::files::Busy::running_words(&h.command)
-            )
+                crate::files::Busy::running_words(&self.holder.as_ref()?.command)
+            ),
         })
     }
 
@@ -1043,7 +1069,11 @@ impl App {
 
     /// The menu of the selection (see the module docs).
     pub fn menu_items(&self) -> Vec<Item> {
-        let sel = &self.selection;
+        self.menu_items_on(&self.selection)
+    }
+
+    /// The same of row `sel`, selected or not.
+    pub(crate) fn menu_items_on(&self, sel: &Selection) -> Vec<Item> {
         let mut items = Vec::new();
         // The View already shows the selected row beside the tree: Open is
         // offered only where it is hidden — one pane, Files showing (pass 1

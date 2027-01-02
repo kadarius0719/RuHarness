@@ -3289,9 +3289,15 @@ impl App {
 
     /// The 2 s watcher: while a command runs or a hand-off is outstanding,
     /// ask for a read (on the loader), and while a run (or a request of the
-    /// chat's that came to it) waits for a project that cannot be read. Never
-    /// spawns.
+    /// chat's that came to it) waits for a project that cannot be read. It
+    /// starts no command.
     pub fn tick(&mut self) {
+        // The writer lock is held elsewhere, or could not be read, and the start
+        // screen is up: whether that is over, which no read here would say.
+        let locked = self.holder.is_some() || self.holder_error.is_some();
+        if self.start.up && !self.running && locked {
+            self.refresh_holder();
+        }
         // What waits for the project (a run, a request of the chat) is read
         // for by one read at a time: reads never pile up, however long each
         // takes. None more for a run that is stopping: the one on its way
@@ -6199,11 +6205,7 @@ impl App {
                     if here == Selection::Inputs && a.action.is_none() {
                         return Command::None;
                     }
-                    next = if self.in_project_view() {
-                        self.project_row_advice(&here)
-                    } else {
-                        self.pane_next(&here)
-                    };
+                    next = self.space_next_on(&here);
                 }
                 SpaceStep::Menu => {
                     let command = self.open_menu();
@@ -6249,7 +6251,42 @@ impl App {
 
     /// What Space does for the Next line `a` on the selected row.
     pub fn space_step(&self, a: &crate::next::Advice) -> SpaceStep {
-        let sel = &self.selection;
+        self.space_step_on(a, &self.selection)
+    }
+
+    /// Where Space ends from row `sel`, by the steps [`App::space`] takes and
+    /// moving nothing: a row it stops on, or what it does on the last one.
+    pub(crate) fn space_end(&self, mut sel: Selection) -> SpaceStep {
+        let mut next = self.pane_next(&sel);
+        for _ in 0..SPACE_HOPS {
+            let Some(a) = next else {
+                return SpaceStep::Done;
+            };
+            let to = match self.space_step_on(&a, &sel) {
+                SpaceStep::Go(to) => to,
+                end => return end,
+            };
+            let there = tree::exists(&self.snapshot, &self.files, &self.features, &to);
+            if !there || (to == Selection::Inputs && a.action.is_none()) {
+                return SpaceStep::Go(to);
+            }
+            next = self.space_next_on(&to);
+            sel = to;
+        }
+        next.map_or(SpaceStep::Done, |a| self.space_step_on(&a, &sel))
+    }
+
+    /// The Next step of a row that Space went to.
+    fn space_next_on(&self, sel: &Selection) -> Option<crate::next::Advice> {
+        if self.in_project_view() {
+            self.project_row_advice(sel)
+        } else {
+            self.pane_next(sel)
+        }
+    }
+
+    /// [`App::space_step`] on row `sel`, selected or not.
+    fn space_step_on(&self, a: &crate::next::Advice, sel: &Selection) -> SpaceStep {
         if let Some(at) = a.at.as_ref().filter(|at| *at != sel) {
             return SpaceStep::Go(at.clone());
         }
@@ -6285,9 +6322,9 @@ impl App {
             };
         };
         let items = if self.in_project_view() || *sel == Selection::ProjectHome {
-            self.project_menu_items()
+            self.project_menu_items_on(sel)
         } else {
-            self.menu_items()
+            self.menu_items_on(sel)
         };
         match items.into_iter().find(|i| &i.action == want) {
             Some(it) if a.choice && it.greyed.is_none() => SpaceStep::Menu,
@@ -6937,6 +6974,7 @@ impl App {
         // The plan's summary yields its row to the hint line at the first
         // key, as `Last:` does (`c` still shows the run's lines).
         self.plan_notice = None;
+        self.start_early_seen();
         let at_hand = self.start_at_hand();
         let command = self.on_key_inner(key, now);
         self.start_by_hand(at_hand);
@@ -7005,6 +7043,7 @@ impl App {
                     self.notice = None;
                 }
                 let said = self.notice.clone();
+                self.start_early_seen();
                 self.held = None;
                 self.asks.last_press = Some(now);
                 // A click ends the typing guard — unless it took the focus

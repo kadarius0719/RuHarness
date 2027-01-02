@@ -2,7 +2,8 @@
 //! itself: each of the changes a run, a check, a read or a command brings, and
 //! the first screen when the cockpit starts. A Space pressed out of habit
 //! starts nothing and is told so; one pressed a second later does what the
-//! bottom line says. After a key of the person's own nothing waits.
+//! bottom line says. After a key of the person's own nothing waits, nor where
+//! Space is refused.
 //!
 //! The keys here are read through the loop's own step at a time the test
 //! gives, without the shared helper that waits for the others
@@ -15,13 +16,15 @@ use super::start_screen::{live, up};
 use super::unread::{lands, unread};
 use super::*;
 use crate::app::asks::tests::press;
+use crate::app::asks::HandOff;
 use crate::app::recheck_run::RecheckRun;
 use crate::app::start_view::chain::Failed;
-use crate::app::start_view::moment::MOMENT;
+use crate::app::start_view::moment::{Refusal, MOMENT};
 use crate::app::Hit;
 use crate::chat::Trouble;
 use crate::files::UnitState;
 use crate::frames::{BUSY_WAIT, IDLE_WAIT};
+use crate::menu::Hold;
 use crate::project::tests::{map_text, write_map};
 use crate::testutil::TmpDir;
 use crate::theme::{style, Role};
@@ -208,6 +211,266 @@ fn it_waits_when_a_command_that_refused_it_ends() {
     waits_then_runs(&mut app);
 }
 
+/// The writer lock's file of `app`'s project.
+fn lock(app: &App) -> std::path::PathBuf {
+    harness_core::ledger::Ledger::new(&app.config.target).lock_path()
+}
+
+/// The writer lock of `app`'s project held by a command in another terminal
+/// (this test's own process), or free again.
+fn held_elsewhere(app: &App, held: bool) {
+    let holder = serde_json::json!({
+        "pid": std::process::id(), "command": "scan", "started": "2026-12-27T00:00:00Z"
+    });
+    let line = match held {
+        true => format!("{holder}\n"),
+        false => String::new(),
+    };
+    std::fs::write(lock(app), line).unwrap();
+}
+
+/// A finished program, its check on real inputs to run again: written to its
+/// folder (the finished screen), or not (the tool's).
+fn to_check(tag: &str, is_written: bool) -> App {
+    let (_, change) = ASKS_AGAIN[0];
+    let base = match is_written {
+        true => super::start_screen::written(tag),
+        false => {
+            let root = crate::testutil::scratch_target("targets/zopfli", tag);
+            super::rust_program::accept_start(&root);
+            crate::app::tests::app_of_path(&root)
+        }
+    };
+    let mut app = changed(&base, change);
+    super::rust_program::all_in_rust(&mut app);
+    up(app)
+}
+
+/// An app whose Space does something, what comes by itself and refuses it, the
+/// same gone again, and the words Space then gets.
+type Refused = (App, fn(&mut App), fn(&mut App), &'static str);
+
+/// One of `refusal`. A new way to refuse Space has to be given its case here.
+fn refused_by(refusal: Refusal, tag: &str, tmp: &TmpDir) -> Refused {
+    match refusal {
+        Refusal::AtWork => (
+            live(tag, tmp),
+            |app| {
+                let pieces = vec![("u-cache".into(), "d".into())];
+                app.recheck_run = Some(RecheckRun::new(pieces, app.now));
+            },
+            |app| app.recheck_run = None,
+            "It is at work",
+        ),
+        Refusal::Chat => (
+            live(tag, tmp),
+            |app| app.chat_on = false,
+            |app| app.chat_on = true,
+            "The chat is off",
+        ),
+        // The check on real inputs, made elsewhere or clean here.
+        Refusal::NoStep => (
+            to_check(tag, true),
+            |app| app.snapshot.inputs = agreeing(app),
+            |app| {
+                let (_, change) = ASKS_AGAIN[0];
+                app.snapshot.inputs = changed(app, change).snapshot.inputs;
+            },
+            "Nothing is left to do",
+        ),
+        Refusal::Held(Hold::Command) => (
+            live(tag, tmp),
+            |app| app.running = true,
+            |app| app.running = false,
+            "a command is running (one at a time)",
+        ),
+        Refusal::Held(Hold::NoHarness) => (
+            live(tag, tmp),
+            |app| app.config.harness = None,
+            |app| app.config.harness = Some("/bin/sh".into()),
+            "no `harness` binary found",
+        ),
+        Refusal::Held(Hold::LockUnread) => {
+            let app = live(tag, tmp);
+            let _ = std::fs::remove_file(lock(&app));
+            (
+                app,
+                |app| {
+                    std::fs::create_dir(lock(app)).unwrap();
+                    app.refresh_holder();
+                },
+                |app| {
+                    std::fs::remove_dir(lock(app)).unwrap();
+                    app.tick();
+                },
+                "the writer lock could not be read",
+            )
+        }
+        Refusal::Held(Hold::Elsewhere) => (
+            live(tag, tmp),
+            |app| {
+                held_elsewhere(app, true);
+                app.refresh_holder();
+            },
+            |app| {
+                held_elsewhere(app, false);
+                app.tick();
+            },
+            "wait for it to finish",
+        ),
+        Refusal::Question => (
+            live(tag, tmp),
+            |app| {
+                let unit = app.snapshot.units[0].unit.id.clone();
+                let asked = HandOff {
+                    key: "0badf00d".into(),
+                    gen: app.chat.gen,
+                    act: format!("Migrate {unit}"),
+                    turn: Some(1),
+                    unit,
+                };
+                app.asks.table.insert("a-0000000000c1".into(), asked);
+                app.chat.turn = true;
+            },
+            |app| {
+                app.asks.table.clear();
+                app.chat.turn = false;
+            },
+            "has a question open",
+        ),
+        // Everything checked; the folder to write to can be proposed or not.
+        Refusal::Item => {
+            let mut app = to_check(tag, false);
+            app.snapshot.inputs = agreeing(&app);
+            (
+                app,
+                |app| app.snapshot.rust_program.proposed_folder = None,
+                |app| app.snapshot.rust_program.proposed_folder = Some("/w/zopfli-rust".into()),
+                "no folder can be proposed",
+            )
+        }
+    }
+}
+
+/// The record of a clean check on real inputs made here.
+fn agreeing(app: &App) -> crate::inputs::InputsRead {
+    super::inputs::with_report(app, |_| {}).snapshot.inputs
+}
+
+/// The second belongs to an act, never to a refusal. Each way Space is refused
+/// on the start screen: when it comes by itself nothing waits, and Space gets
+/// the refusal's own words; when it goes and an act is there again, by itself,
+/// the second begins.
+#[test]
+fn no_refusal_waits_and_each_gives_its_words() {
+    let tmp = TmpDir::new("moment-refusals");
+    for (n, refusal) in Refusal::all().enumerate() {
+        let (mut app, comes, goes, words) = refused_by(refusal, &format!("refusal-{n}"), &tmp);
+        let mut t = app.now + ms(10_000);
+        frame(&mut app, t);
+        t += MOMENT;
+        frame(&mut app, t);
+        let does = app.start_does();
+        assert!(
+            does.is_some() && !app.start_waits(),
+            "{refusal:?}: {does:?}"
+        );
+        for again in [true, false] {
+            comes(&mut app);
+            t += ms(10);
+            frame(&mut app, t);
+            assert_eq!(app.start_refusal(), Some(refusal));
+            assert!(!app.start_waits(), "{refusal:?}");
+            if again {
+                goes(&mut app);
+                t += ms(10);
+                frame(&mut app, t);
+                assert_eq!(app.start_does(), does, "{refusal:?} gone");
+                assert!(app.start_waits(), "{refusal:?} gone");
+            }
+        }
+        let did = space(&mut app, t + ms(100));
+        assert_eq!(did, Command::None, "{refusal:?}");
+        // From the tool's screen it is said in the detail view.
+        let said = match app.start.up {
+            true => app.start_model(t).note,
+            false => app.notice.as_ref().map(|n| n.text.clone()),
+        };
+        let said = said.unwrap_or_default();
+        assert!(said.contains(words), "{refusal:?}: {said}");
+        let s = frame(&mut app, t + ms(110));
+        assert!(!s.contains("One moment"), "{refusal:?}:\n{s}");
+    }
+}
+
+/// On the finished screen and the tool's, Space opens a dialog and the person's
+/// `y` starts a command: nothing waits by it, Space says that the command runs,
+/// and once it is over the second begins.
+#[test]
+fn nothing_waits_after_the_persons_y_started_a_command() {
+    for is_written in [true, false] {
+        let mut app = to_check(&format!("moment-y-{is_written}"), is_written);
+        let mut t = app.now + ms(10_000);
+        frame(&mut app, t);
+        t += MOMENT;
+        frame(&mut app, t);
+        space(&mut app, t + ms(10));
+        assert!(matches!(app.mode, Mode::Dialog(_)), "{:?}", app.notice);
+        frame(&mut app, t + ms(20));
+        frame(&mut app, t + ms(1020));
+        t += ms(1100);
+        let Command::Spawn(p) = at(&mut app, KeyCode::Char('y'), t) else {
+            panic!("no command: {:?}", app.notice)
+        };
+        // As the loop: marked as running once the key was handled.
+        app.on_spawned(&p);
+        frame(&mut app, t + ms(10));
+        assert!(app.start.up && !app.start_waits(), "written {is_written}");
+        assert_eq!(
+            app.start_refusal(),
+            Some(Refusal::Held(Hold::Command)),
+            "written {is_written}"
+        );
+        app.on_child_exit(std::os::unix::process::ExitStatusExt::from_raw(0));
+        frame(&mut app, t + ms(5000));
+        assert_eq!(app.start_does().as_deref(), Some("Next"));
+        assert!(app.start_waits(), "written {is_written}");
+    }
+}
+
+/// A command in another terminal that nothing here has read of yet: no Space is
+/// promised anything it then refuses, and the first frame begins no second.
+#[test]
+fn a_command_in_another_terminal_is_seen_at_the_space() {
+    let tmp = TmpDir::new("moment-elsewhere");
+    let mut app = live("moment-elsewhere", &tmp);
+    held_elsewhere(&app, true);
+    assert!(app.holder.is_none());
+    let t = app.now + ms(10_000);
+    frame(&mut app, t);
+    assert!(!app.start_waits(), "the first frame");
+    held_elsewhere(&app, false);
+    app.tick();
+    frame(&mut app, t + ms(2000));
+    frame(&mut app, t + ms(2000) + MOMENT);
+    assert!(app.start_does().is_some() && !app.start_waits());
+    // It comes, and then goes: unseen both times until the key.
+    held_elsewhere(&app, true);
+    space(&mut app, t + ms(4000));
+    let note = app.start_model(t).note.unwrap_or_default();
+    assert!(note.contains("wait for it to finish"), "{note}");
+    frame(&mut app, t + ms(4010));
+    held_elsewhere(&app, false);
+    let did = space(&mut app, t + ms(5000));
+    assert!(nothing_started(&app, &did), "{did:?}");
+    let s = frame(&mut app, t + ms(5010));
+    assert!(s.contains("One moment"), "{s}");
+    assert!(app.start_waits());
+    frame(&mut app, t + ms(5010) + MOMENT);
+    space(&mut app, t + ms(6100));
+    assert!(app.plan_run.is_some(), "{:?}", app.start.note);
+}
+
 /// The person's own key changed what is on the screen: nothing waits, before
 /// the next frame or after it.
 #[test]
@@ -277,14 +540,8 @@ fn every_screen_answers_an_early_space_in_words() {
     let mut read = live("every-read", &tmp);
     let _mistake = unread(&mut read);
     // Finished, and written or not: the check on real inputs is to run again.
-    let base = super::start_screen::written("every-end");
-    let (_, change) = ASKS_AGAIN[0];
-    let mut end = changed(&base, change);
-    super::rust_program::all_in_rust(&mut end);
-    let root = crate::testutil::scratch_target("targets/zopfli", "every-tool");
-    super::rust_program::accept_start(&root);
-    let mut tool = changed(&crate::app::tests::app_of_path(&root), change);
-    super::rust_program::all_in_rust(&mut tool);
+    let end = to_check("every-end", true);
+    let tool = to_check("every-tool", false);
     let first = |s: &mut UnitState| {
         if s.in_rust() {
             *s = UnitState::NoTestProgram;
@@ -299,8 +556,8 @@ fn every_screen_answers_an_early_space_in_words() {
         ("See", see),
         ("Fix", fix),
         ("Read", read),
-        ("Next", up(end)),
-        ("Next", up(tool)),
+        ("Next", end),
+        ("Next", tool),
         ("Start", units("every-start", &first)),
         ("GoOnWithRun", live("every-run", &tmp)),
         ("Open", units("every-open", &|s| *s = UnitState::Failing)),

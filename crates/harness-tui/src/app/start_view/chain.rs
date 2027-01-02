@@ -116,6 +116,7 @@ impl App {
     /// program `take` the person chose to accept.
     pub fn start_chain_begin(&mut self, check: bool, take: Option<String>) {
         self.start.note = None;
+        self.start.moment.by_hand();
         self.start.chain = Some(Chain {
             since: Instant::now(),
             check,

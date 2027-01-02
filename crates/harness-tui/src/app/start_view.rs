@@ -432,8 +432,8 @@ impl App {
     /// What the pacer compares for the start screen at `t`: the frame while
     /// something moves, the minutes of the piece in hand while a run is
     /// on (its "Now" row counts them), and whether Space waits and whether a
-    /// guard refuses it (a command of another program's that ends is seen by
-    /// no change the loop reports).
+    /// guard is up that refuses what it starts (the end of a command started
+    /// elsewhere is seen by no change the loop reports).
     pub fn start_face(&self, t: Instant) -> (Option<u32>, Option<u64>, (bool, bool)) {
         if !self.start.up {
             return (None, None, (false, false));
@@ -443,7 +443,7 @@ impl App {
             .plan_run_peek()
             .and_then(|p| p.sent_at)
             .map(|at| t.saturating_duration_since(at).as_secs() / 60);
-        (frame, minutes, (self.start_waits(), self.start_refused()))
+        (frame, minutes, (self.start_waits(), self.start_guarded()))
     }
 
     /// What a run would do now, by the one rule
@@ -1397,7 +1397,6 @@ impl App {
     pub(crate) fn start_key(&mut self, key: KeyEvent, ctrl_c: bool, plain: bool) -> Command {
         self.start.note = None;
         self.start.asked = false;
-        self.start_early_seen();
         self.start_recheck_seen();
         if ctrl_c {
             return self.quit();
@@ -1453,14 +1452,12 @@ impl App {
     /// Space, or a click on the action: the action shown, if any. Never
     /// silent: when nothing happens, the note says why and the way out
     /// (what the detail view would have said in its notice line, which is
-    /// not on this screen). One that comes a moment after the screen changed
+    /// not on this screen). One that comes a moment after what it does changed
     /// by itself does nothing ([`moment`]).
     pub(crate) fn start_space(&mut self) -> Command {
         if self.start_too_early() {
-            self.start.note = None;
             return Command::None;
         }
-        self.start_early_seen();
         let before = self.notice.clone();
         let command = self.start_space_inner();
         let nothing = command == Command::None

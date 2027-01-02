@@ -57,7 +57,7 @@ pub struct Face {
     /// The chat's request shown, past its settle (its buttons usable).
     request_settled: bool,
     /// The start screen: its frame while something on it moves, the minutes
-    /// of the run's piece in hand, and whether its Space waits or is refused
+    /// of the run's piece in hand, and whether its Space waits or a guard is up
     /// (`App::start_face`).
     start: (Option<u32>, Option<u64>, (bool, bool)),
 }

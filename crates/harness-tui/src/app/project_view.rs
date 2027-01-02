@@ -1209,9 +1209,13 @@ impl App {
 
     /// The items of the selected Project view row.
     pub fn project_menu_items(&self) -> Vec<Item> {
-        let sel = self.selection.clone();
+        self.project_menu_items_on(&self.selection)
+    }
+
+    /// The same of row `sel`, selected or not.
+    pub(crate) fn project_menu_items_on(&self, sel: &Selection) -> Vec<Item> {
         let mut items: Vec<Item> = Vec::new();
-        if sel == Selection::ProjectHome {
+        if *sel == Selection::ProjectHome {
             let mut it = item("Back to the project view", Action::BackToProject, None);
             it.greyed = self.switch_refusal();
             items.push(it);
@@ -1220,7 +1224,7 @@ impl App {
         let busy = self.busy();
         let map = self.project_map();
         let switch = self.switch_refusal();
-        match &sel {
+        match sel {
             Selection::Tool(id) => {
                 let mut it = item(
                     format!("Open tool {id}"),
