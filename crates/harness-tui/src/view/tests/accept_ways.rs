@@ -739,7 +739,9 @@ fn a_refusal_is_on_the_screen_to_its_last_word() {
         drawn(&mut w.app);
         w.app.say_refused("Accept t-lzg", why.clone());
         match &w.app.mode {
-            Mode::Explain { lines, .. } => assert!(card && lines == &[why.clone()], "{lines:?}"),
+            Mode::Explain { lines, .. } => {
+                assert!(card && lines == std::slice::from_ref(&why), "{lines:?}")
+            }
             _ => assert!(!card, "{why}"),
         }
         let s = drawn(&mut w.app);
