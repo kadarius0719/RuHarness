@@ -7418,11 +7418,7 @@ fn draw_typed(frame: &mut Frame, app: &mut App, area: Rect, t: &crate::app::type
     rows.push(Line::from(""));
     match &t.problem {
         _ if t.moved => rows.extend(wrapped(crate::app::typed_ask::MOVED, inner, bad())),
-        // A reason that ends its own sentence ends it once.
-        Some(why) => {
-            let why = why.trim_end_matches('.');
-            rows.extend(wrapped(&format!("Not run: {why}."), inner, bad()));
-        }
+        Some(why) => rows.extend(wrapped(&format!("Not run: {why}."), inner, bad())),
         None => rows.extend(wrapped(&words.hint, inner, notice())),
     }
     let height = (rows.len() as u16 + 2).min(area.height);
