@@ -362,6 +362,14 @@ fn its_line_is_what_the_trial_saw() {
         assert!(flat(&s).contains(line), "{line}\n{s}");
         assert!(s.contains(SAY), "{s}");
     }
+    // Nor does the dialog say it: the file has no flags now.
+    press(&mut app, KeyCode::Char(' '));
+    let s = flat(&screen(
+        &mut app,
+        "the dialog, a trial that no longer stands",
+    ));
+    let off = "Its whole-program check is off until you say how the program is run.";
+    assert!(s.contains(off), "{s}");
 }
 
 /// Flags that end in an error: the check is on, as the person said, and the
@@ -410,8 +418,13 @@ fn a_bad_answer_after_not_now_asks_again() {
     app.start_trial_seen(ID);
     assert!(app.start.not_now.contains(ID));
     seen(&mut app, &event("person", r#""-q""#, "well", 0, "", false));
+    run_with(&mut app, Some(&["-z"]));
+    assert_eq!(app.trial_that_stands(ID), None, "other flags since");
     run_with(&mut app, Some(&["-q"]));
+    assert!(app.trial_that_stands(ID).is_some());
+    app.start.note = Some("said before".into());
     app.start_trial_seen(ID);
+    assert_eq!(app.start.note.as_deref(), Some("said before"));
     let s = screen(&mut app, "a bad answer after not now");
     assert!(s.contains(ASKED), "{s}");
 }
@@ -478,4 +491,8 @@ fn a_command_at_work_is_said() {
         flat(&s).contains("Say how t-zopfli is run: a command is running (one at a time)"),
         "{s}"
     );
+    // It ends, and Space would open the dialog: that is new, and waits.
+    app.running = false;
+    screen(&mut app, "the command ended");
+    assert!(app.start_waits());
 }

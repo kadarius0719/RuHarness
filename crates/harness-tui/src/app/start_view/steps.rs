@@ -469,7 +469,7 @@ impl App {
     /// An accept of `id` ended well and its trial is known: flags the person
     /// typed are asked about again when they gave the check nothing to
     /// compare; when the program printed the same whatever the file, that is
-    /// said once, under this screen's action.
+    /// said once, under this screen's action (one that opens later drops it).
     pub(crate) fn start_trial_seen(&mut self, id: &str) {
         let Some(t) = self.trial(id).filter(|t| t.by_person) else {
             return;
@@ -482,7 +482,7 @@ impl App {
             )
         });
         self.start.not_now.remove(id);
-        if self.start.up && same.is_some() {
+        if same.is_some() {
             self.start.note = same;
         }
     }

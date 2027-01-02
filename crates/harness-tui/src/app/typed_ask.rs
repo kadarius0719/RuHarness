@@ -272,9 +272,10 @@ impl Trial {
 
     /// The person's flags were taken, and run with them the program printed
     /// the same whatever the file: said once where the trial's result is
-    /// said, and it stops nothing.
+    /// said, and it stops nothing. (An accept that chose the flags itself
+    /// leaves the check off then.)
     pub fn same_as_typed(&self) -> bool {
-        self.by_person && self.on && self.same_output
+        self.on && self.same_output
     }
 
     /// The accept's ending words when the person's flags give the check
