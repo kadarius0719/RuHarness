@@ -38,8 +38,7 @@ pub mod typed_ask;
 pub mod unread;
 
 pub use project_view::{
-    Again, OpenNow, Pick, ProjectState, ACCEPT_AS_IT_BUILDS, AS_IT_BUILDS, AS_IT_BUILDS_WRITES,
-    PICK_PROGRAM,
+    OpenNow, ProjectState, ACCEPT_AS_IT_BUILDS, AS_IT_BUILDS, AS_IT_BUILDS_WRITES, PICK_PROGRAM,
 };
 
 use crate::chat::{self, Chat};

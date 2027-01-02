@@ -366,8 +366,8 @@ impl App {
             if !self.in_project_view() {
                 self.request_load(LoadWhy::Tick);
             }
-            let why = self.reason_line(&why);
-            return Err(format!("the project cannot be read: {why}"));
+            let (why, way) = (self.reason_line(&why), self.unread_program_way(&id));
+            return Err(format!("the project cannot be read: {why} — {way}"));
         }
         let now = self.tool_run(&id);
         // What the person saw, and what the files say.
@@ -429,6 +429,7 @@ impl App {
         if let (Some(h), Some(o), true) = (&found.next, &offered, asks) {
             ask.gone = gone.or(ask.gone);
             self.keep_menu(ask, o, h);
+            self.start_asks();
             return Ok(Command::None);
         }
         if let Some(gone) = gone.filter(|_| ask.chosen.is_empty()) {
@@ -472,19 +473,39 @@ impl App {
         ask.shown = Some(Box::new(shown));
         p.accept = Some(Box::new(ask));
         self.ask(p);
+        self.start_asks();
         if let (Some(news), Mode::Dialog(c)) = (news, &mut self.mode) {
             c.body.insert(0, news);
         }
         Ok(Command::None)
     }
 
-    /// [`App::accept`], a refusal said in the status line.
+    /// [`App::accept`], a refusal said in the status line, and on the start
+    /// screen, which has none, under its action.
     pub(super) fn accept_said(&mut self, ask: Ask) -> Command {
         let id = ask.id.clone();
         self.accept(ask).unwrap_or_else(|why| {
-            self.notice = notice(format!("Accept {id}: {why}"));
+            let said = format!("Accept {id}: {why}");
+            if self.start.up {
+                self.start.note = Some(said.clone());
+                self.start.came = false;
+            }
+            self.notice = notice(said);
             Command::None
         })
+    }
+
+    /// What the person can do while the accept of `id` cannot read the project.
+    /// Nothing in the cockpit mends its file: `harness project accept` keeps what
+    /// was added to it, so it does not write over one it cannot read either.
+    fn unread_program_way(&self, id: &str) -> &'static str {
+        let root = &self.config.target;
+        let file = harness_core::config::tool_dir(root, id).join(harness_core::config::CONFIG_FILE);
+        if file.is_file() && ToolRun::read(root, id).is_err() {
+            "mend that file, or move it away and accept the program anew from the project view"
+        } else {
+            "put that right, then try again"
+        }
     }
 
     /// Read what the accept of `ask` goes by: the project, and the program when
@@ -501,7 +522,7 @@ impl App {
         };
         let known = p.runs.remove(&ask.id).is_some() | p.progress.remove(&ask.id).is_some();
         if p.takes_project(ProjectNow::read(&root)) || known {
-            self.read_whole_too();
+            self.shows_what_is_new();
         }
         Ok(())
     }

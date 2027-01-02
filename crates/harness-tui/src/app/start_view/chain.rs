@@ -18,7 +18,8 @@
 //! the log. Esc stops it after the step in hand. `d` does not stop it. What
 //! the chain cannot do by itself (several programs, how the project is
 //! built, anything else the Next step asks) ends it: the screen then shows
-//! that one thing, and Space there goes on.
+//! that one thing, and Space there goes on. So does a box of an Accept that
+//! the person leaves, or whose Accept is refused: nothing goes on by itself.
 
 use super::super::accept::{Ask, Saw, Way};
 use super::super::setup::Setup;
@@ -48,9 +49,15 @@ pub struct Chain {
     /// It asked for the tool to be opened (once: a tool that does not open
     /// ends it, the cockpit saying why).
     pub opened: bool,
+    /// A box or a menu of its Accept is open ([`App::start_asks`]): closed with
+    /// no command that ended since, it ends here.
+    pub asks: bool,
     /// The step it stopped at, when one failed.
     pub failed: Option<Failed>,
 }
+
+/// The start screen's note when the person left what the chain asked.
+pub(crate) const LEFT: &str = "Nothing was started, and nothing goes on by itself";
 
 /// The start screen's note when Esc stopped the chain.
 const ESC_STOPPED: &str = "Stopped after the step in hand — Space goes on from here";
@@ -126,8 +133,17 @@ impl App {
             stop: false,
             handed: None,
             opened: false,
+            asks: false,
             failed: None,
         });
+    }
+
+    /// The Accept in hand asks the person something first. The chain, when it is
+    /// on, waits for that and goes on only after a command.
+    pub(crate) fn start_asks(&mut self) {
+        if let Some(c) = self.start.chain.as_mut() {
+            c.asks = true;
+        }
     }
 
     /// Esc while the chain is on: it stops after the step in hand (at once
@@ -202,6 +218,7 @@ impl App {
                 c.seen = Some(run.started);
                 if *code == Some(0) && signal.is_none() {
                     c.last_ok = Some(run.act);
+                    c.asks = false;
                 } else {
                     let (at, station) = step_words(run.act);
                     c.failed = Some(Failed {
@@ -241,6 +258,12 @@ impl App {
         // A dialog or a menu open holds it; the set-up chain works alone.
         if !matches!(self.mode, Mode::Normal) || self.setup.is_some() {
             self.start.chain = Some(c);
+            return Command::None;
+        }
+        // What it asked was left, or refused: that stands until the next Space.
+        if c.asks {
+            self.start.chain = None;
+            self.start.note.get_or_insert_with(|| LEFT.into());
             return Command::None;
         }
         if c.check {
@@ -306,8 +329,9 @@ impl App {
     fn start_chain_spawn(&mut self, mut c: Chain, act: Act, p: Result<Command, String>) -> Command {
         match p {
             Ok(command) => {
-                if command != Command::None {
-                    c.handed = Some(act);
+                match command {
+                    Command::None => c.asks = true,
+                    _ => c.handed = Some(act),
                 }
                 self.start.chain = Some(c);
                 command
@@ -371,8 +395,18 @@ impl App {
             self.start_chain_begin(false, Some(id));
         } else {
             self.start_chain_begin(false, None);
-            return self.start_accept(&id, false);
+            let command = self.start_accept(&id, false);
+            self.start_opened_nothing();
+            return command;
         }
         Command::None
+    }
+
+    /// The box that Space was to open is not there: it was refused, and the
+    /// first steps, which wait for it, are not begun.
+    pub(super) fn start_opened_nothing(&mut self) {
+        if matches!(self.mode, Mode::Normal) {
+            self.start.chain = None;
+        }
     }
 }

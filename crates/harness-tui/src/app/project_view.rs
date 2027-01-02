@@ -450,6 +450,19 @@ impl ProjectState {
         }
     }
 
+    /// What is known of the tools is of those the project has now: one not
+    /// known yet is read, and what was known of one that is gone goes.
+    fn knows_its_tools(&mut self, root: &Path) {
+        let tools = self.tools.clone();
+        self.runs.retain(|id, _| tools.contains(id));
+        self.progress.retain(|id, _| tools.contains(id));
+        for id in tools {
+            if !self.progress.contains_key(&id) {
+                self.takes_tool(&id, ToolNow::read(root, &id));
+            }
+        }
+    }
+
     /// The project is what `now` found. Whether that is something new.
     pub(super) fn takes_project(&mut self, now: ProjectNow) -> bool {
         let ProjectNow {
@@ -476,7 +489,13 @@ impl ProjectState {
     /// while its file cannot be read. Whether that is something new.
     pub(super) fn takes_tool(&mut self, id: &str, now: ToolNow) -> bool {
         let ToolNow { run, progress } = now;
-        let (run, progress) = (run.ok(), progress.unwrap_or_default());
+        let run = run.ok();
+        // A plan that cannot be read says nothing of what waits: no question
+        // open is not what it says.
+        let progress = progress.unwrap_or_else(|why| ToolProgress {
+            unread: Some(why),
+            ..ToolProgress::default()
+        });
         let new = self.runs.get(id) != run.as_ref()
             || self.progress.get(id).cloned().unwrap_or_default() != progress;
         match run {
@@ -627,6 +646,16 @@ impl App {
             return;
         };
         p.reads(&self.config.target);
+        self.project_read();
+    }
+
+    /// What is known of the project was read: its rows are made of it. What the
+    /// read found is not read a second time.
+    pub(super) fn project_read(&mut self) {
+        let Some(p) = self.project.as_mut() else {
+            return;
+        };
+        p.knows_its_tools(&self.config.target);
         // The tool just accepted stays the Next step while it is a tool.
         if p.just_accepted
             .as_ref()
@@ -1520,7 +1549,9 @@ impl App {
         None
     }
 
-    /// Why program or library `o` of the map cannot be accepted as it is there.
+    /// Why program or library `o` of the map cannot be accepted as it is there,
+    /// with the way on from the screen that is up. The menus, the start screen's
+    /// Space and [`App::accept`] all ask this.
     pub(super) fn accept_needs(&self, o: &Offered) -> Option<String> {
         if !o.acceptable() {
             return Some(
@@ -1530,6 +1561,9 @@ impl App {
         }
         let unstated = |m: &MapView| m.unstated() && !self.builds_as_it_is(m, o);
         self.project_map().filter(|m| unstated(m))?;
+        if self.start.up {
+            return Some(self.start_needs_stated(o));
+        }
         Some(match self.chat_unavailable() {
             None => project::ACCEPT_NEEDS_STATED.to_string(),
             // Never the chat's item while it cannot be used (the whole-journey

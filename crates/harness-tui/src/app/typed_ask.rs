@@ -533,21 +533,24 @@ impl App {
 
     /// Read the project and its program `id` again, now: what a good read
     /// brings ([`OpenNow`]), every file of it checked first as every read's
-    /// are. Something new is followed by a read of the whole, so that the
-    /// pieces say it too. `Err` leaves what is known.
+    /// are. Something new is shown ([`App::shows_what_is_new`]). `Err` leaves
+    /// what is known.
     pub(super) fn read_program(&mut self, id: &str) -> Result<(), String> {
         let root = self.config.target.clone();
         crate::preflight::preflight_tool(&root, Some(id))?;
         if self.takes(OpenNow::read(&root, id)?) {
-            self.read_whole_too();
+            self.shows_what_is_new();
         }
         Ok(())
     }
 
-    /// Something new was found: the whole is read after it.
-    pub(super) fn read_whole_too(&mut self) {
+    /// A read found something new. The project view's rows are made of what it
+    /// found, and nothing is read again: what is decided next goes by that one
+    /// read. On a tool's screen the whole is read later, so that its pieces say
+    /// it too.
+    pub(super) fn shows_what_is_new(&mut self) {
         match self.in_project_view() {
-            true => self.reload_project(),
+            true => self.project_read(),
             false => self.request_load(LoadWhy::Tick),
         }
     }
@@ -785,12 +788,17 @@ impl App {
                 self.notice = notice("not now: nothing changed");
                 // Seen and left: the Next step after the set-up moves on,
                 // and so does the start screen when it was opened there.
-                if let Asked::RunWith(id) = &t.asked {
-                    self.ask_run = None;
-                    // Whether that leaves it unanswered is for what holds now.
-                    // While it cannot be read, what is known stands.
-                    let _ = self.read_program(id);
-                    self.start_run_not_now(id);
+                match &t.asked {
+                    Asked::RunWith(id) => {
+                        self.ask_run = None;
+                        // Whether that leaves it unanswered is for what holds
+                        // now. While it cannot be read, what is known stands.
+                        let _ = self.read_program(id);
+                        self.start_run_not_now(id);
+                    }
+                    // The first steps waited only for its Enter.
+                    Asked::Build if self.start.up => self.start.chain = None,
+                    Asked::Build => {}
                 }
             }
             KeyCode::Enter

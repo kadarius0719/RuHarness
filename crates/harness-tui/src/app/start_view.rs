@@ -1609,7 +1609,9 @@ impl App {
                 // Its Enter accepts the program again: the chain shows that
                 // at work, and where it stopped if it fails.
                 self.start_chain_begin(false, None);
-                self.open_run_with(&id)
+                let command = self.open_run_with(&id);
+                self.start_opened_nothing();
+                command
             }
             Screen::OneThing(next) => {
                 self.start_close();

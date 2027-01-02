@@ -14,6 +14,7 @@ use crate::project::{self, Group, State as MapState};
 use crate::start::{Mood, Row, Start, State, StationState};
 use crate::tree::Selection;
 use harness_core::plan_run::Why;
+use harness_core::text::safe_line;
 use std::time::Instant;
 
 /// The run question's heading.
@@ -190,6 +191,25 @@ impl App {
             ids = m.offered.iter().filter(can).map(|o| o.id.clone()).collect();
         }
         ids
+    }
+
+    /// Why program `o` cannot be taken here while nothing says how the project
+    /// is built, and the ways on: this screen has no menu, so the one to the
+    /// item that asks it, and a program of the list that needs no answer.
+    pub(crate) fn start_needs_stated(&self, o: &project::Offered) -> String {
+        let way = format!(
+            "{} waits until you say how the project is built: press d, then Enter, and choose {}",
+            safe_line(&o.id),
+            self.build_config_label()
+        );
+        let builds = self.project_map().and_then(|m| {
+            (self.start_programs().into_iter())
+                .find(|id| m.get(id).is_some_and(|o| self.builds_as_it_is(m, o)))
+        });
+        match builds {
+            Some(id) => format!("{way}. Or take {}, which builds as it is", safe_line(&id)),
+            None => way,
+        }
     }
 
     /// The begin chain at work: where it is on the first two stations, the

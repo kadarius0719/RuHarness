@@ -82,6 +82,9 @@ pub(crate) enum Refusal {
     Held(Hold),
     /// A piece has a question open.
     Question,
+    /// The program chosen cannot be accepted before something is said
+    /// ([`App::accept_needs`]).
+    Needs,
     /// The step's own item says why not.
     Item,
 }
@@ -100,7 +103,8 @@ impl Refusal {
                 Refusal::Held(Hold::NoHarness) => Refusal::Held(Hold::LockUnread),
                 Refusal::Held(Hold::LockUnread) => Refusal::Held(Hold::Elsewhere),
                 Refusal::Held(Hold::Elsewhere) => Refusal::Question,
-                Refusal::Question => Refusal::Item,
+                Refusal::Question => Refusal::Needs,
+                Refusal::Needs => Refusal::Item,
                 Refusal::Item => return None,
             })
         })
@@ -283,17 +287,21 @@ impl App {
             .map(|hold| self.start_held(hold))
     }
 
-    /// What refuses program `id` ([`App::start_take`]): the first steps accept
-    /// it, or a box opens: of the files to choose from, or else its Accept's,
-    /// which needs a `harness` to run.
+    /// What refuses program `id` ([`App::start_take`]): what its accept needs
+    /// first, as [`App::accept`] itself asks it. Then the first steps accept it,
+    /// or a box opens: of the files to choose from, or its Accept's. With no
+    /// `harness` nothing could come of either; what may be over by the time a box
+    /// is answered (a command here or elsewhere) is said there.
     fn start_take_refused(&self, id: &str) -> Option<Refused> {
+        let needs = self.project_offered(id).and_then(|o| self.accept_needs(o));
+        if let Some(words) = needs {
+            let by = Refusal::Needs;
+            return Some(Refused { by, words });
+        }
         if self.start_can_accept(id) {
             return self.start_first_refused(Act::ProjectAccept, Some(id));
         }
-        let asks = self
-            .project_offered(id)
-            .is_some_and(|o| o.next_held(&[], &[]).is_some());
-        (!asks && self.config.harness.is_none()).then(|| self.start_held(Hold::NoHarness))
+        (self.config.harness.is_none()).then(|| self.start_held(Hold::NoHarness))
     }
 
     /// What refuses the Next step `next`: on the finished screen (`end`) the
