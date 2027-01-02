@@ -5296,7 +5296,7 @@ fn run_waits_row(app: &App) -> String {
     if app.run_stops() {
         STOPS_ROW.into()
     } else if app.plan_run_paused_now() {
-        "waiting for your Claude usage limit's reset, and until the project can be read".into()
+        "waiting for Claude Code's usage limit to reset, and until the project can be read".into()
     } else {
         "waiting until the project can be read".into()
     }

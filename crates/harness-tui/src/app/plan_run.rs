@@ -1050,7 +1050,7 @@ impl App {
             }
             return Some(vec![
                 format!("Paused: {LIMIT_REACHED} — the run goes on {on} · Esc ends it"),
-                format!("Paused at your Claude usage limit — the run goes on {on} · Esc ends it"),
+                format!("Paused at Claude Code's usage limit — goes on {on} · Esc ends it"),
                 format!("Paused: usage limit — goes on {on} · Esc ends it"),
             ]);
         }

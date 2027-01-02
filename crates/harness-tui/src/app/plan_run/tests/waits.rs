@@ -1052,7 +1052,7 @@ fn a_paused_run_that_cannot_read_waits_for_both() {
     // The log's live row says both: neither alone lets the run go on.
     assert_eq!(
         crate::view::log_now_row(&a).unwrap().1,
-        "waiting for your Claude usage limit's reset, and until the project can be read"
+        "waiting for Claude Code's usage limit to reset, and until the project can be read"
     );
     // The pause is over by the wall clock too: only the project is waited for.
     a.runlog.set_wall_clock(Some(

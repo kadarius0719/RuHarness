@@ -1090,7 +1090,7 @@ const NOT_OF_ESC: &[&str] = &[
 ];
 
 /// Said when the limit's reset is what is waited for.
-const RESET: &[&str] = &["usage limit's reset", "Paused:"];
+const RESET: &[&str] = &["usage limit's reset", "usage limit to reset", "Paused:"];
 
 /// Said while the chat works on its question.
 const ANSWERS: &[&str] = &["is answering", "answering turn", "to answer turn"];
@@ -1334,7 +1334,7 @@ fn no_two_places_disagree_on_the_chat_and_the_run() {
             }
             if cell.paused && !reads {
                 must("the start screen", "usage limit's reset, and until");
-                must("the live row", "usage limit's reset, and until");
+                must("the live row", "usage limit to reset, and until");
             }
             if piece_stops {
                 must("the piece's word", "the run is stopping");

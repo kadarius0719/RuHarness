@@ -3081,9 +3081,7 @@ fn the_usage_limit_pauses_the_run_and_it_goes_on_after_the_reset() {
     // Drawn: whole at 80 columns in its shorter form, and whole when wide.
     let narrow = status_drawn(&mut a, 80);
     assert!(
-        narrow.contains(
-            " Paused at your Claude usage limit — the run goes on at 13:00 · Esc ends it\n"
-        ),
+        narrow.contains(" Paused at Claude Code's usage limit — goes on at 13:00 · Esc ends it\n"),
         "{narrow}"
     );
     let wide = status_drawn(&mut a, 200);
@@ -3195,8 +3193,7 @@ fn a_paused_run_counts_down_and_esc_ends_it_at_once() {
     );
     let narrow = status_drawn(&mut a, 80);
     assert!(
-        narrow
-            .contains(" Paused at your Claude usage limit — the run goes on in 1 h · Esc ends it"),
+        narrow.contains(" Paused at Claude Code's usage limit — goes on in 1 h · Esc ends it"),
         "{narrow}"
     );
     // A countdown with hours and minutes still fits 80 columns whole.
@@ -3204,9 +3201,8 @@ fn a_paused_run_counts_down_and_esc_ends_it_at_once() {
     assert!(status(&a).contains("in 1 h 58 min"), "{}", status(&a));
     let narrow = status_drawn(&mut a, 80);
     assert!(
-        narrow.contains(
-            " Paused at your Claude usage limit — the run goes on in 1 h 58 min · Esc ends it"
-        ),
+        narrow
+            .contains(" Paused at Claude Code's usage limit — goes on in 1 h 58 min · Esc ends it"),
         "{narrow}"
     );
     // Esc: the run ends at once, no step needed.
