@@ -8361,6 +8361,9 @@ pub(crate) mod tests {
     mod speed_rerun;
     /// The Speed view: its groups, workloads and menus.
     mod speed_view;
+    /// What the start screen says of Space and what Space does agree, on each
+    /// screen and under each thing that refuses it (2027-01-01).
+    mod start_agreement;
     /// The start screen before a plan: the begin chain, the one thing to
     /// decide, a tool's own Next step.
     mod start_chain;
